@@ -11,7 +11,8 @@ Before writing code that uses steady_chat_list, read AI_GUIDE.md in that package
 ## What the package is for
 
 - It shows **the messages inside one conversation** (chat, thread, comments, AI assistant chat).
-- It is **not** for the list of conversations (the inbox), product lists or settings. Use `ListView.builder` for those.
+- The list of conversations (the inbox) is a second library in the same package, with its own import and its own rules: see "The list of chats (the inbox)" near the end. Do not use the message list widgets for it.
+- It is **not** for product lists or settings. Use `ListView.builder` for those.
 
 ## The one import
 
@@ -297,6 +298,96 @@ SteadyChatList<ChatMessage>.source(
 ## Several chats
 
 24. One `ListId` per conversation: `ListId(chatId)`, or `ListId(chatId, threadId)` for a thread. When the user opens another chat, pass the new `list:`. Do not reuse one `ListId` for different chats.
+
+## The list of chats (the inbox)
+
+This part has its own import. The message list import does not contain it, and the two never mix.
+
+```dart
+import 'package:steady_chat_list/chat_list.dart';
+```
+
+I1. Write the adapter once, top level or in a final field:
+
+```dart
+final chatsAdapter = ChatListAdapter<Chat>.from(
+  id: (c) => c.id, // String, unique, never changes
+  order: (c) => c.lastMessageAt.microsecondsSinceEpoch, // int, bigger = higher
+  pinRank: (c) => c.pinnedIndex, // null = not pinned, 0 = the top
+  unreadCount: (c) => c.unreadCount,
+  isMuted: (c) => c.muted,
+);
+```
+
+I2. Pick the constructor by what the app has:
+
+| The app has | Use |
+| --- | --- |
+| A `List<Chat>` in its state | `SteadyInbox<Chat>.list(chats: ..., adapter: ..., itemBuilder: ...)` |
+| A `Stream<List<Chat>>` (Firestore, Drift, Supabase) | `SteadyInbox<Chat>.stream(chats: ..., ...)` |
+| A backend that pages the chats | `SteadyInbox<Chat>.source(source: ..., ...)` |
+| Tabs, unread badges, optimistic actions, or the list is needed outside the widget | A `ChatListEngine<Chat>` held in state, shown with `ChatListBuilder<Chat>(engine: ..., list: ...)` |
+
+I3. `itemBuilder` is `(context, chat) => Widget`. The package has no tile widget: build the row yourself. Rows may have any height.
+
+I4. Do not sort the chats and do not put pinned chats first yourself. The adapter's `order` and `pinRank` do it.
+
+I5. Layout rules are the same as for the message list: give the widget a bounded height (`Expanded` in a `Column`), never put it inside another scrollable. For content above the rows that scrolls with them use `headerSlivers:`.
+
+I6. Create streams, sources and engines outside `build()`. Dispose an engine you created (`engine.dispose()`); `SteadyInbox` disposes its own.
+
+I7. A `ChatListSource` has three members:
+
+```dart
+class MyChats implements ChatListSource<Chat> {
+  @override
+  Future<ChatsPage<Chat>> fetchPage(ChatsPageRequest request) async {
+    final r = await api.chats(
+      list: request.list.value, // 'main' or 'archive'
+      after: request.cursor as String?, // null = the first page
+      limit: request.limit,
+    );
+    return ChatsPage(chats: r.chats, nextCursor: r.next); // null = no more
+  }
+
+  @override
+  Stream<ChatListUpdate<Chat>> get updates => socket.chatUpdates;
+
+  @override
+  Future<List<Chat>?> fetchChats(List<String> ids) => api.chatsById(ids);
+}
+```
+
+- Throw from `fetchPage` on an error. Never return an empty page for an error: an empty page with `nextCursor: null` means "the list ends here".
+- `nextCursor` is what your server needs for the next page. Return null only when there are no more chats.
+- Without live updates return `const Stream.empty()`. Without a "chats by id" request return null from `fetchChats`.
+- `ChatListSource<Chat>.simple(fetchPage: ...)` makes a source from functions.
+
+I8. Updates are `ChatsUpserted([chat])` (new or changed, the whole chat), `ChatPatched(id, (c) => c.copyWith(...))` (part of a chat), `ChatsRemoved([id])` and `ChatsOutOfSync()` (events were missed: load again). Send them through the source's stream, or call `engine.apply(update)`.
+
+I9. Change a chat by sending a new object. Never mutate a chat in place. Give the chat class `==`, or `equals:` on the adapter.
+
+I10. With an engine, call `engine.start()` once. The widget loads the next pages itself; do not call `loadMore()` from a scroll listener.
+
+I11. An action of the user (mute, pin, archive, mark read): `final change = engine.update(id, (c) => c.copyWith(muted: true));` then `change.commit()` when the server agreed, `change.rollback()` when it failed. Do not wait for the server before showing it.
+
+I12. Tabs are folders: `engine.addFolder(ChatListFolder<Chat>(id: const ChatListId('unread'), contains: (c) => c.unreadCount > 0))`, shown with `ChatListBuilder(list: const ChatListId('unread'))`. Do not filter the list in `build()`. Badge numbers: `engine.view(list).unread` and `.unreadChanges`.
+
+I13. The archive is a list of its own: `list: (c) => c.archived ? ChatListId.archive : ChatListId.main` on the adapter, and the source gets `request.list`.
+
+I14. Pull to refresh: `onRefresh: engine.refresh`. Scroll to a chat: pass a `ChatListScrollController` as `controller:` and call `scrollToChat(id)`. Do not compute offsets from row heights.
+
+I15. Animation: `transitionBuilder: (context, transition, animation, child) => ...`; `animationDuration: Duration.zero` for none. Do not wrap the widget in an `AnimatedList` or `AnimatedSwitcher` of your own.
+
+Mistakes to check for the chat list:
+
+- [ ] The message list import or widgets used for the chat list, or the other way round.
+- [ ] The list sorted or filtered in `build()` instead of by the adapter and folders.
+- [ ] An engine or source created in `build()`, or an engine never disposed.
+- [ ] `fetchPage` returns an empty page on an error.
+- [ ] `nextCursor: null` although the server has more chats (paging stops), or never null (the footer never goes away).
+- [ ] The UI waits for the server before a mute or pin shows.
+- [ ] A chat mutated in place.
 
 ## Mistakes to check before you finish
 

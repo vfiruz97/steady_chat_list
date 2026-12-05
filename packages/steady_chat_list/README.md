@@ -4,9 +4,9 @@ A Flutter package that gives any chat app a steady message list: it opens at the
 
 ![Scrolling and jumping through a chat of 10,000,000 messages](https://raw.githubusercontent.com/vfiruz97/steady_chat_list/main/packages/steady_chat_list/screenshots/scrolling.gif)
 
-**Status: `0.1`**, the first releases. Everything described here is implemented and tested; the API may still change before 1.0. The [example app](https://github.com/vfiruz97/steady_chat_list/tree/main/example) shows every feature, and the design decisions are in [DECISIONS.md](https://github.com/vfiruz97/steady_chat_list/blob/main/DECISIONS.md).
+**Status: `0.2`**. Everything described here is implemented and tested; the API may still change before 1.0. The message list is used in production; the [chat list](#chat-list-the-inbox) is new in 0.2. The [example app](https://github.com/vfiruz97/steady_chat_list/tree/main/example) shows every feature, and the design decisions are in [DECISIONS.md](https://github.com/vfiruz97/steady_chat_list/blob/main/DECISIONS.md).
 
-It is made for conversations: chats, group chats, threads and comments, support chat inside any app, AI assistant chats, activity feeds. For product grids or settings lists use a plain `ListView`.
+It is made for conversations: chats, group chats, threads and comments, support chat inside any app, AI assistant chats, activity feeds. The list of conversations itself (the inbox) has its own library, [`chat_list.dart`](#chat-list-the-inbox). For product grids or settings lists use a plain `ListView`.
 
 ## Quick start
 
@@ -190,6 +190,134 @@ Before writing code that uses steady_chat_list, read AI_GUIDE.md in that package
 
 `MessageListView(debugOverlay: true)` draws the anchor line and the state of the window in debug builds; `controller.debugDescribe()` returns the same as text for bug reports.
 
+## Chat list (the inbox)
+
+New in 0.2. The list of conversations is a different problem from the messages of one: rows change places all the time, a few are pinned, and the same chats appear in several tabs. It has its own library, and nothing in it touches the message list:
+
+```dart
+import 'package:steady_chat_list/chat_list.dart';
+```
+
+Your chat class stays yours. An adapter reads it:
+
+```dart
+final chatsAdapter = ChatListAdapter<Chat>.from(
+  id: (c) => c.id,
+  order: (c) => c.lastMessageAt.microsecondsSinceEpoch, // bigger = higher
+  pinRank: (c) => c.pinnedIndex, // null = not pinned; 0 is the top
+  unreadCount: (c) => c.unreadCount,
+  isMuted: (c) => c.muted,
+);
+```
+
+**You have the chats** (a `List` in your state, or a stream of query results). Rows come in, leave and change places with an animation:
+
+```dart
+SteadyInbox<Chat>.list(
+  chats: chats, // any order: the adapter sorts
+  adapter: chatsAdapter,
+  itemBuilder: (context, chat) => ChatTile(chat),
+)
+```
+
+`SteadyInbox.stream` takes a `Stream<List<Chat>>` (Firestore, Drift, Supabase).
+
+**Your backend pages them.** Implement `ChatListSource`: one request for a page, a stream of updates, and optionally single chats by id.
+
+```dart
+class MyChats implements ChatListSource<Chat> {
+  @override
+  Future<ChatsPage<Chat>> fetchPage(ChatsPageRequest request) async {
+    final r = await api.chats(
+      list: request.list.value, // 'main' or 'archive'
+      after: request.cursor as String?, // null = the top
+      limit: request.limit,
+    );
+    return ChatsPage(chats: r.chats, nextCursor: r.next); // null = the end
+  }
+
+  @override
+  Stream<ChatListUpdate<Chat>> get updates => socket.events.map(
+        (e) => switch (e) {
+          ChatChanged(:final chat) => ChatsUpserted([chat]),
+          ChatDeleted(:final id) => ChatsRemoved([id]),
+        },
+      );
+
+  @override
+  Future<List<Chat>?> fetchChats(List<String> ids) => api.chatsById(ids);
+}
+
+SteadyInbox<Chat>.source(
+  source: MyChats(),
+  adapter: chatsAdapter,
+  itemBuilder: (context, chat) => ChatTile(chat),
+)
+```
+
+The cursor is whatever your server uses; the list only hands it back. A chat that an update moves below the loaded pages leaves the list and comes back with its page, so the list never shows a chat in a place the server has not confirmed.
+
+### The engine: folders, counts, optimistic actions
+
+For tabs, unread counts and actions, create a `ChatListEngine` yourself (in a provider, bloc or state object, not in `build`) and show its lists with `ChatListBuilder`:
+
+```dart
+final engine = ChatListEngine<Chat>(source: MyChats(), adapter: chatsAdapter);
+engine.addFolder(
+  ChatListFolder<Chat>(
+    id: const ChatListId('unread'),
+    contains: (chat) => chat.unreadCount > 0,
+  ),
+);
+await engine.start();
+
+ChatListBuilder<Chat>(
+  engine: engine,
+  list: const ChatListId('unread'), // default: ChatListId.main
+  itemBuilder: (context, chat) => ChatTile(chat),
+)
+```
+
+- **Counts for badges:** `engine.view(list).unread` and `unreadChanges` give unread chats, muted ones among them, and messages.
+- **Optimistic actions:** `final change = engine.update(id, (c) => c.copyWith(muted: true))` shows at once; call `change.commit()` when the server agreed or `change.rollback()` when it failed. Updates from the server that arrive meanwhile are kept under the patch.
+- **Pull to refresh:** `await engine.refresh()` loads the top again without clearing the rows. `engine.reload()` starts over; `engine.retryNow()` skips the wait after a failure (call it when the network is back).
+- **Open instantly:** give `store:` a `ChatListStore` (three methods over your own storage). The top of the list is saved and shown at the next launch before the server answers, also offline.
+- **One chat anywhere in the app:** `engine.watch(id)` is a stream of that chat.
+- **Any number of sources:** `engine.addSource(stream)` for a second socket or push messages, and `engine.apply(update)` for a single change.
+
+### Animation
+
+Rows get a default size-and-fade transition. Replace it, per kind of change:
+
+```dart
+transitionBuilder: (context, transition, animation, child) =>
+    switch (transition) {
+      ChatRowTransition.movedIn || ChatRowTransition.movedOut =>
+        FadeTransition(opacity: animation, child: child),
+      _ => SizeTransition(sizeFactor: animation, child: child),
+    },
+```
+
+`animationDuration: Duration.zero` turns it off. A row keeps its `State` when it moves. When more rows change in one frame than fit on the screen (a reconnect, the app back from the background), the change is shown at once.
+
+For your own animated list, listen to `engine.view(list).changes`: every change carries the new list and the steps (`ChatRowInserted`, `ChatRowRemoved`, `ChatRowMoved`, `ChatRowUpdated`) that lead to it, with indexes ready for `SliverAnimatedList`.
+
+### Scrolling to a chat
+
+```dart
+final scroll = ChatListScrollController(); // pass it as controller:
+final found = await scroll.scrollToChat(chatId); // loads pages when needed
+```
+
+`engine.view(list).locate(id)` says where a chat is without scrolling: at an index, in another list (the archive), not found, or deeper than `maxPages`.
+
+### What to know
+
+- Rows can have any height. `headerSlivers`, `padding`, `physics`, `placeholderBuilder` (empty, first load, error) and `footerBuilder` (loading the next page, retry) are yours.
+- The widgets have no Material dependency and bring no tile: the row is your widget.
+- A jump to a chat thousands of rows down is one long frame (about 0.1 ms a row).
+- Verified by tests, by the benchmarks, and by hand in Chrome with the example. Not yet run on Android or iOS, and not yet used in a production app.
+
 ## Example app
 
 ```sh
@@ -197,11 +325,11 @@ cd example
 flutter run -d chrome        # or macos, an Android or iOS device
 ```
 
-A menu on the left lists the demos; each has a line that says what it shows: the three simple modes, an AI reply that streams in, a chat with 10,000,000 messages, a group chat with every feature, search navigation, a control panel for the simulated server (latency, failures, storms, remote deletes and edits, lost connection), the offline cache (in memory or SQLite, also in the browser), split view, the event log and theming. Scroll anywhere and reload the browser tab: you are back at the same message, at the same pixel.
+A menu on the left lists the demos; each has a line that says what it shows: the three simple modes, an AI reply that streams in, a chat with 10,000,000 messages, a group chat with every feature, search navigation, a control panel for the simulated server (latency, failures, storms, remote deletes and edits, lost connection), the offline cache (in memory or SQLite, also in the browser), split view, the event log and theming, and three chat list pages (an engine on 5,000 chats with folders, counts and optimistic actions; the one-widget API with replaceable animation; opening from a snapshot). Scroll anywhere and reload the browser tab: you are back at the same message, at the same pixel.
 
 ## Performance
 
-Measured by the [benchmarks](https://github.com/vfiruz97/steady_chat_list/blob/main/benchmarks/RESULTS.md) in profile mode. On a desktop: a fling through 5,000 messages builds frames in 2 ms (95th percentile); 50 incoming messages per second or 200 reaction updates per second drop no frames; a jump across a million messages is one request; memory stays flat however far you scroll (1,000 messages per chat are kept, 80 rows are built).
+Measured by the [benchmarks](https://github.com/vfiruz97/steady_chat_list/blob/main/benchmarks/RESULTS.md) in profile mode. On a desktop: a fling through 5,000 messages builds frames in 2 ms (95th percentile); 50 incoming messages per second or 200 reaction updates per second drop no frames; a jump across a million messages is one request; memory stays flat however far you scroll (1,000 messages per chat are kept, 80 rows are built). The chat list with 10,000 chats loaded applies an update in 0.2 ms and builds frames in 3 ms (95th percentile) under 200 new messages a second.
 
 ## Related packages
 

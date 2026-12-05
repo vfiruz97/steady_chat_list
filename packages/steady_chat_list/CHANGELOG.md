@@ -1,3 +1,20 @@
+## 0.2.0
+
+New: **the chat list (the inbox)**, in a library of its own. Nothing in the message list changed, and `package:steady_chat_list/steady_chat_list.dart` exports nothing new.
+
+```dart
+import 'package:steady_chat_list/chat_list.dart';
+```
+
+- `SteadyInbox.list`, `.stream` and `.source`: one widget for the list of conversations. Rows come in, leave and change places with an animation you can replace (`transitionBuilder`) or turn off, and keep their state when they move.
+- `ChatListEngine`: paging with the cursor of your server, live updates (`ChatsUpserted`, `ChatPatched`, `ChatsRemoved`, `ChatsOutOfSync`), pinned chats, the archive as a second list, folders (`addFolder`) with unread counts, optimistic changes with `commit()` and `rollback()`, `refresh()`, `reload()`, `retryNow()`, `watch(id)`, any number of update sources, and a snapshot (`ChatListStore`) that shows the list at launch before the server answers.
+- `ChatListBuilder` shows one list of an engine; `ChatListScrollController.scrollToChat(id)` loads pages until the chat is there and scrolls to it.
+- Every change of a list comes with the steps that lead to it (`ChatRowInserted`, `ChatRowRemoved`, `ChatRowMoved`, `ChatRowUpdated`), for your own animated list.
+- Your chat class stays yours: a `ChatListAdapter` reads it. No Material dependency.
+- The example has three chat list pages. With 10,000 chats loaded an update takes 0.2 ms and frames build in 3 ms (95th percentile, macOS) under 200 new messages a second.
+- Known limit: a jump to a chat thousands of rows down is one long frame.
+- Verified by tests, benchmarks and by hand in Chrome. Not yet run on Android or iOS.
+
 ## 0.1.8
 
 - **Fixed (0.1.7 regression):** sending a message at the bottom of the list replayed the jump-to-bottom animation from a screen above. The list now moves up by the new message only.

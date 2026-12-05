@@ -1,3 +1,8 @@
+## 0.2.0
+
+- New library `package:steady_chat_list_core/chat_list.dart`: the engine of the chat list (the inbox). `ChatListEngine`, `ChatListAdapter`, `ChatListSource`, `ChatFolderView`, `ChatListFolder`, `ChatListStore` and the change steps. See the changelog of `steady_chat_list` 0.2.0.
+- `package:steady_chat_list_core/steady_chat_list_core.dart` is unchanged and exports nothing new.
+
 ## 0.1.8
 
 - No changes. Released together with `steady_chat_list` 0.1.8.

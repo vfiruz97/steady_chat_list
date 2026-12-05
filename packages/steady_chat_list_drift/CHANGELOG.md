@@ -1,3 +1,7 @@
+## 0.2.0
+
+- No changes. Released together with `steady_chat_list` 0.2.0.
+
 ## 0.1.8
 
 - No changes. Released together with `steady_chat_list` 0.1.8.
