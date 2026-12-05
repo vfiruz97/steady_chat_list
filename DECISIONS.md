@@ -375,6 +375,24 @@ The draft stops paging when the number of loaded chats equals the total. Chats a
 **D130. The cursor is an `Object?` the source chooses.**
 A token, an offset or the last chat of the page: the list hands it back untouched. The message list uses a `String?` token next to key anchors; a chat list has no key that both sides agree on, so the cursor is the only way to name the next page.
 
+**D131. The frontier is the lowest place a page has reached, and it decides for every unpinned chat.**
+While pages remain, a chat below the loaded pages must not be shown: it would sit at the bottom and jump when the chats between arrive. The draft takes the frontier from the last row of a page. A server sorts by the last message and the client also by the draft, so the last row can be the top chat on screen; the frontier would then hide nearly every update. It is the lowest client position among the unpinned chats of the loaded pages, and it does not move when that chat later rises. The draft applies the rule only to chats "known only through an event"; here it is one rule for all, so a loaded chat that sinks below the frontier (its last message was deleted) hides until its page loads, which is where the server has it now. Pinned chats and complete lists are not filtered.
+
+**D132. A page row that belongs to another list is stored, not thrown away.**
+The draft discards it. It is the server's newest word on that chat (it may have moved to the archive since it was loaded), so it replaces the stored copy and shows in its own list under that list's rules. It does not move the frontier of the list that was asked for.
+
+**D133. `loadMore()` never fails; the error is in `loadState`.**
+The draft completes the future with the error. A list widget calls `loadMore()` near the end of a scroll without awaiting it, and a failed request would then be an unhandled error in the app. The message list reports failed pages as state too. `ChatListEngine.onError` receives every failure.
+
+**D134. Loads the list starts itself retry forever, with a wait that doubles from 1 s to 30 s.**
+`start()` and `loadAll()` complete when their pages have arrived. The wait starts over after a page that loaded. The message list's `RetryPolicy` gives up after four tries and shows an error edge; an inbox that gives up while the app is offline would stay empty after the connection returns, so it is not reused. A `loadMore()` from the app during a wait loads at once.
+
+**D135. 50 chats per page by default.**
+Telegram loads 100 because it loads everything eagerly. This list loads on demand, and 50 rows are several screens.
+
+**D136. A list is paged when it is first asked for.**
+`start()` loads the main list. The archive, or any other id the adapter returns from `listOf`, loads its first page on the first `loadMore()` of its view, so an app without an archive never requests one.
+
 ## Known limits
 
 **L1. Stale pages are the controller's job.** The store accepts whatever it is given. Two cases can make a late page wrong and are excluded in the property test: a late "this is the newest" answer, and a page fetched before an orphan was evicted. Generations and single flight (§15, milestone 2) drop such pages before they reach the store.
