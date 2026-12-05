@@ -695,10 +695,14 @@ final class ChatListEngine<C> {
   /// Brings every view up to date with the chats in [_touched]. The lists
   /// in [full] got a page or a snapshot: what they show is worked out
   /// again from every chat.
-  void _commit({Set<_BaseList<C>> full = const {}, bool reset = false}) {
+  void _commit({
+    Set<_BaseList<C>> full = const {},
+    bool reset = false,
+    bool page = false,
+  }) {
     for (final list in _lists.values) {
       if (full.contains(list)) {
-        list._commit(_touched, full: true, reset: reset);
+        list._commit(_touched, full: true, reset: reset, page: page);
       } else {
         list._commit(_touched, full: false);
       }
@@ -707,7 +711,7 @@ final class ChatListEngine<C> {
     for (final folder in _folders.values) {
       final hit = folder._bases.any(full.contains);
       folder
-        .._commit(_touched, full: hit, reset: hit && reset)
+        .._commit(_touched, full: hit, reset: hit && reset, page: hit && page)
         .._recount();
     }
     _touched.clear();
@@ -970,7 +974,12 @@ abstract base class _View<C> implements ChatFolderView<C> {
   /// (a page arrived) every chat is looked at, because the frontier or the
   /// end of the list moved; chats outside [touched] still kept their
   /// place, so they never move, they only appear or leave.
-  void _commit(Set<String> touched, {required bool full, bool reset = false}) {
+  void _commit(
+    Set<String> touched, {
+    required bool full,
+    bool reset = false,
+    bool page = false,
+  }) {
     final previous = _rows;
     final removed = <_Row<C>>[];
     final inserted = <_Row<C>>[];
@@ -1027,7 +1036,7 @@ abstract base class _View<C> implements ChatFolderView<C> {
     }
     final ops = _steps(previous, next, removed, inserted, kept);
     if (ops.isEmpty) return;
-    _emit(ChatListChange<C>(chats: _snapshot(next), ops: ops));
+    _emit(ChatListChange<C>(chats: _snapshot(next), ops: ops, fromPage: page));
   }
 
   List<C> _snapshot(List<_Row<C>> rows) =>
@@ -1351,7 +1360,7 @@ final class _BaseList<C> extends _View<C> {
       _complete = ends;
     }
     totalCount = page.totalCount ?? totalCount;
-    engine._commit(full: {this}, reset: first);
+    engine._commit(full: {this}, reset: first, page: kind == _Load.page);
   }
 }
 

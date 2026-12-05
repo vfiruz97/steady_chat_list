@@ -116,6 +116,7 @@ final class ChatListChange<C> {
     required this.chats,
     this.ops = const [],
     this.isReset = false,
+    this.fromPage = false,
   });
 
   /// The rows after the change, top first.
@@ -129,6 +130,11 @@ final class ChatListChange<C> {
   /// Whether the rows were replaced as a whole (the first page of a list
   /// arrived): show [chats] without animating.
   final bool isReset;
+
+  /// Whether the steps come from a page that loaded: the rows were there
+  /// all along and are only known now. A list widget puts them in without
+  /// an animation.
+  final bool fromPage;
 
   @override
   String toString() => isReset

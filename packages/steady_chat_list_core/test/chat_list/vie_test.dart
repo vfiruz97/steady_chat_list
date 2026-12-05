@@ -352,4 +352,40 @@ void main() {
     // The shared fixture is not used by this test.
     await create(const []);
   });
+
+  test('a change says when its rows come from a page that loaded', () async {
+    final server = FakeChats(chatsNamed(8));
+    final engine = engineFor(server);
+    final main = engine.view(ChatListId.main);
+    final folder = engine.addFolder(
+      ChatListFolder<Chat>(
+        id: const ChatListId('all'),
+        contains: (chat) => true,
+      ),
+    );
+    final recorder = Recorder(main);
+    final inFolder = Recorder(folder);
+    await engine.start();
+    await pump();
+    expect(recorder.changes.last.isReset, isTrue);
+    expect(recorder.changes.last.fromPage, isFalse);
+    await main.loadMore();
+    await pump();
+    expect(recorder.changes.last.fromPage, isTrue);
+    expect(recorder.lastOps, ['insert(3)', 'insert(4)', 'insert(5)']);
+    expect(inFolder.changes.last.fromPage, isTrue);
+    server.put(const Chat('n', 900));
+    engine.apply(const ChatsUpserted([Chat('n', 900)]));
+    await pump();
+    expect(recorder.changes.last.fromPage, isFalse);
+    expect(inFolder.changes.last.fromPage, isFalse);
+    server.put(const Chat('m', 950));
+    await engine.refresh();
+    await pump();
+    expect(recorder.lastOps, ['insert(0)']);
+    expect(recorder.changes.last.fromPage, isFalse);
+    await recorder.cancel();
+    await inFolder.cancel();
+    engine.dispose();
+  });
 }

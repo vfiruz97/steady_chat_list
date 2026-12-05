@@ -471,6 +471,24 @@ The draft has the engine apply the end of a timed mute by a local timer. The eng
 **D162. `locate` never fails, and a page that failed ends it as `ChatTooDeep`.**
 The draft does not say what a failed page does to a search. `loadMore()` does not throw (D133), so the search would ask for the same page `maxPages` times in a row. It stops and reports how many pages it loaded; the view's `loadState.error` says why. A failed request for the chat itself is treated like a source that can't load single chats: the pages decide. The search ends with `ChatNotFound` when the engine is disposed or the folder removed, also while a request is still out.
 
+**D163. The widgets are a second library, `package:steady_chat_list/chat_list.dart`.**
+The same rule as D124 for the Flutter package: `steady_chat_list.dart` does not export the chat list, no file of the message list imports a chat list file, and a test guards both. The chat list uses no Material or Cupertino widget: pull-to-refresh is the app's `RefreshIndicator` around `ChatListBuilder` with `onRefresh: engine.refresh`.
+
+**D164. A move is shown as one row leaving and one row arriving.**
+The draft leaves the animation open. `SliverAnimatedList` can insert and remove; it can't slide a row across others. A moved chat therefore gets two transitions, `movedOut` at the old place and `movedIn` at the new, so an app can tell them from a real insert or removal in its `transitionBuilder` (and, for example, not fade a row that only went to the top). An app that wants a different animation listens to `view.changes` and drives its own list. The arriving row keeps its `State`: every row has a `GlobalKey`, and the list is told where each key is now, so the rows it passed keep their state too. Found by a test that counted `initState` calls: without the keys every row above the old place was made anew.
+
+**D165. `ChatListChange.fromPage`: rows of a page that loaded are put in without animation.**
+Found by the first widget test. Rows that grow from zero height leave the list as short as before for the length of the animation, so the widget saw the end still near and asked for the next page, and the next, until the whole list was loaded. Those rows are not new, they were only not known. The engine marks the change and the widget inserts them at full height. A second cause of the same loop: a sliver does not measure itself again when rows are added below the built ones, so after every change the widget asks it to.
+
+**D166. The widget retries a failed page itself, with the waits of `ChatListConfig`.**
+`loadMore()` never fails and never retries (D133), so a list at its end with a failed page would stay there. While the end is near, the widget asks again after 1 s, 2 s, 4 s and so on, and scrolling does not add requests. `footerBuilder` gets the state to show the error.
+
+**D167. `scrollToChat` works with rows of any height.**
+The draft's companion controller is given a fixed row extent. Here the controller finds the row with `locate`, jumps to where the row should be (counted from the nearest built row with the average height of the built rows), looks again after the frame, and finishes on the row itself with `ensureVisible`. With a duration only the last part is animated.
+
+**D168. `SteadyInbox.list` and `.stream` are a source whose one page is the whole list.**
+Every new list is a `refresh()`, and D154 turns the difference into steps, so rows animate without a second code path. They can't answer `fetchChats`, which D156 covers.
+
 ## Known limits
 
 **L1. Stale pages are the controller's job.** The store accepts whatever it is given. Two cases can make a late page wrong and are excluded in the property test: a late "this is the newest" answer, and a page fetched before an orphan was evicted. Generations and single flight (§15, milestone 2) drop such pages before they reach the store.
