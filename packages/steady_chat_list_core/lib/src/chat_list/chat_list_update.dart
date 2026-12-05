@@ -54,3 +54,19 @@ final class ChatsRemoved<C> extends ChatListUpdate<C> {
   /// Ids of the removed chats.
   final List<String> ids;
 }
+
+/// The source lost its place in the server's updates (a long time offline,
+/// a new connection that can't resume): what the engine has may be out of
+/// date. The engine loads every list again from its first page; the rows
+/// stay until that page arrives. The same as calling
+/// `ChatListEngine.reload`.
+///
+/// ```dart
+/// socket.onReconnect = (resumed) {
+///   if (!resumed) updates.add(const ChatsOutOfSync());
+/// };
+/// ```
+final class ChatsOutOfSync<C> extends ChatListUpdate<C> {
+  /// Creates the update.
+  const ChatsOutOfSync();
+}

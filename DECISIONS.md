@@ -438,6 +438,21 @@ A snapshot has no frontier, so the rule of D131 would hide every saved chat. Unt
 **D151. What is saved: the top of each loaded list, as the server sent it, at most every five seconds.**
 The draft saves "after changes, throttled". Three limits were added. Nothing is saved before the first page of the main list arrived, so a launch without network can't replace a good snapshot with a worse one. A list that was not loaded in this run is left out. A local change that the server has not confirmed is not saved, so a failed request can't come back as a fact after a restart. `dispose()` saves at once.
 
+**D152. No sync token and no `resume` in the source: the source resumes itself, or says `ChatsOutOfSync`.**
+The draft has the engine keep a sync token and call `resume(token)` on reconnect. Whether a connection can resume, and with what, is a matter between the app's socket and its server; the draft itself asks whether the token can be dropped. A source that can resume sends the missed updates through `updates` as if nothing happened. One that can't sends `ChatsOutOfSync` (or the app calls `engine.reload()`), and every loaded list starts again from its first page while the old rows stay on screen. The reload is reported as a reset, not as steps: the pages below are dropped, and a hundred rows leaving at once is not an animation.
+
+**D153. `refresh()` returns a bool and is quiet.**
+The draft does not say what a failed refresh does. Pull-to-refresh needs to know, so the future completes with false; nothing else changes, the load state does not show a spinner or an error (the rows are there), and the error goes to `onError`. One request per list runs at a time: a refresh waits for a page that is loading and the other way round, so two answers can't be applied out of order.
+
+**D154. A refresh removes a missing chat by its server position, and a pinned chat only when the page is the whole list.**
+The draft's rule (absent and above the last entry of the page: removed) is kept, with two additions. The position compared is the one the server knows, not the one a pending local change gives, or a chat the user just lifted would be deleted. A pinned chat sorts above everything, so the rule would remove every pinned chat a backend sends only in a separate request; pinned chats are removed only when the page has no next cursor, which means it is all of the list.
+
+**D155. `retryNow()` instead of a connection flag.**
+The draft resets the retry wait "when the connection returns". The engine has no connection. The app calls `retryNow()` when it learns the device is online; `reload()` does the same for a first page that is still being retried.
+
+**D156. Without `fetchChats`, a patch for an unknown chat refreshes the first page once per chat.**
+As in the draft, with a limit: a chat the first page does not have is remembered, so a busy chat far down the list does not start a request with every message. A reload forgets them.
+
 ## Known limits
 
 **L1. Stale pages are the controller's job.** The store accepts whatever it is given. Two cases can make a late page wrong and are excluded in the property test: a late "this is the newest" answer, and a page fetched before an orphan was evicted. Generations and single flight (§15, milestone 2) drop such pages before they reach the store.

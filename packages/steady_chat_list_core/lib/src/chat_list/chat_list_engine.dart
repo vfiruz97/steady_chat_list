@@ -161,6 +161,10 @@ final class ChatListEngine<C> {
   /// requested.
   final Set<String> _unknown = {};
   final Set<String> _wanted = {};
+
+  /// Unknown chats the source could not load one by one, and a refresh
+  /// was started for.
+  final Set<String> _missing = {};
   bool _disposed = false;
 
   /// Whether [dispose] was called.
@@ -298,8 +302,69 @@ final class ChatListEngine<C> {
           _live(id);
           if (_chats.containsKey(id)) _store(id, null);
         }
+      case ChatsOutOfSync<C>():
+        unawaited(reload());
     }
     _scheduleFlush();
+  }
+
+  /// Fetches the first page of every loaded list again and merges it:
+  /// for pull-to-refresh, and for a backend without live updates
+  /// (`Timer.periodic(..., (_) => engine.refresh())`). Chats in the page
+  /// are updated; a chat that should be in the page and is not, is
+  /// removed; the pages loaded further down stay. Calls made while one
+  /// runs share it. True when every list answered; a failure is reported
+  /// to [onError] and changes nothing.
+  ///
+  /// ```dart
+  /// onRefresh: () => engine.refresh(),
+  /// ```
+  Future<bool> refresh() {
+    if (_disposed) return Future<bool>.value(false);
+    return _refreshing ??= Future.wait([
+      for (final list in _lists.values.toList())
+        if (list._started) list._refresh(),
+    ]).then((done) => !done.contains(false)).whenComplete(() {
+      _refreshing = null;
+    });
+  }
+
+  Future<bool>? _refreshing;
+
+  /// Loads every list again from its first page, when what the engine has
+  /// may be out of date: the app was offline for long, the connection
+  /// could not resume. The rows stay until the new first page arrives and
+  /// replaces them. A failed request is retried like the first load, so
+  /// the future never fails.
+  ///
+  /// ```dart
+  /// connection.onRestored = engine.reload;
+  /// ```
+  Future<void> reload() {
+    if (_disposed) return Future<void>.value();
+    retryNow();
+    _missing.clear();
+    return Future.wait([
+      for (final list in _lists.values.toList())
+        if (list._started)
+          list._reload()
+        else if (list._starting != null)
+          list._start(),
+    ]);
+  }
+
+  /// Ends the wait before the next retry of a failed load: call it when
+  /// the device is online again. The waits start short again.
+  ///
+  /// ```dart
+  /// connectivity.onOnline = engine.retryNow;
+  /// ```
+  void retryNow() {
+    for (final wait in _waits.toList()) {
+      wait.timer.cancel();
+      wait.done.complete(true);
+    }
+    _waits.clear();
   }
 
   /// Changes one chat right away, before the server confirmed it. [patch]
@@ -407,6 +472,7 @@ final class ChatListEngine<C> {
   void _live(String id) {
     _unknown.remove(id);
     _wanted.remove(id);
+    _missing.remove(id);
     for (final list in _lists.values) {
       list._during?.add(id);
     }
@@ -425,7 +491,15 @@ final class ChatListEngine<C> {
       try {
         // The answer is the chat as it is now, with the patch in it.
         final found = await Future<List<C>?>.sync(() => source.fetchChats(ids));
-        if (_disposed || found == null) return;
+        if (_disposed) return;
+        if (found == null) {
+          // The source can't load single chats: a new chat is near the
+          // top, so the first page has it. Once per chat.
+          final asked = _missing.length;
+          _missing.addAll(ids.where(_wanted.contains));
+          if (_missing.length > asked) unawaited(refresh());
+          return;
+        }
         for (final chat in found) {
           if (_wanted.contains(adapter.idOf(chat))) _incoming(chat);
         }
@@ -565,11 +639,12 @@ final class ChatListEngine<C> {
   }
 
   /// Completes after [duration], or at once when the engine is disposed.
-  Future<void> _wait(Duration duration) {
+  /// True when [retryNow] ended it.
+  Future<bool> _wait(Duration duration) {
     final wait = _Wait();
     wait.timer = Timer(duration, () {
       _waits.remove(wait);
-      wait.done.complete();
+      wait.done.complete(false);
     });
     _waits.add(wait);
     return wait.done.future;
@@ -585,7 +660,7 @@ final class ChatListEngine<C> {
     _window?.cancel();
     for (final wait in _waits) {
       wait.timer.cancel();
-      wait.done.complete();
+      wait.done.complete(false);
     }
     _waits.clear();
     for (final source in _sources.toList()) {
@@ -637,8 +712,20 @@ int _lowerBound<C>(List<_Row<C>> rows, ChatPosition position) {
 }
 
 final class _Wait {
-  final Completer<void> done = Completer<void>();
+  final Completer<bool> done = Completer<bool>();
   late final Timer timer;
+}
+
+/// What a request for the top of a list is for.
+enum _Load {
+  /// The next page.
+  page,
+
+  /// The first page again, merged into what is loaded.
+  refresh,
+
+  /// The first page again, in place of what is loaded.
+  reload,
 }
 
 /// A list the source pages: the main list, the archive.
@@ -676,6 +763,8 @@ final class _BaseList<C> implements ChatFolderView<C> {
   ChatPosition? _frontier;
 
   Future<bool>? _flight;
+  _Load _flightKind = _Load.page;
+  Future<void>? _reloading;
 
   /// While a page is on its way: the chats that updates changed since the
   /// request was sent. The page is older than those updates.
@@ -907,7 +996,8 @@ final class _BaseList<C> implements ChatFolderView<C> {
       if (await _loadOnce()) {
         failures = 0;
       } else if (!_engine._disposed && !done()) {
-        await _engine._wait(_engine.config.retryDelay(failures++));
+        final cut = await _engine._wait(_engine.config.retryDelay(failures++));
+        if (cut) failures = 0;
       }
     }
   }
@@ -916,18 +1006,60 @@ final class _BaseList<C> implements ChatFolderView<C> {
   /// was left to load).
   Future<bool> _loadOnce() {
     if (_engine._disposed) return Future<bool>.value(false);
-    if (_complete) return Future<bool>.value(true);
-    return _flight ??= _fetch();
+    if (_complete && _reloading == null) return Future<bool>.value(true);
+    return _request(_Load.page);
   }
 
-  Future<bool> _fetch() async {
+  /// The first page again, merged. True when it was applied.
+  Future<bool> _refresh() {
+    // A reload brings the same page and more.
+    final reloading = _reloading;
+    if (reloading != null) return reloading.then((_) => true);
+    return _request(_Load.refresh);
+  }
+
+  /// The first page again, in place of what is loaded, retried until it
+  /// arrives.
+  Future<void> _reload() => _reloading ??= _reloadUntilDone().whenComplete(() {
+        _reloading = null;
+      });
+
+  Future<void> _reloadUntilDone() async {
+    var failures = 0;
+    while (!_engine._disposed) {
+      if (await _request(_Load.reload)) return;
+      if (_engine._disposed) return;
+      final cut = await _engine._wait(_engine.config.retryDelay(failures++));
+      if (cut) failures = 0;
+    }
+  }
+
+  /// One request at a time per list: a request of the same kind is
+  /// shared, another kind waits its turn.
+  Future<bool> _request(_Load kind) {
+    final flight = _flight;
+    if (flight == null) {
+      if (kind == _Load.page && _complete) return Future<bool>.value(true);
+      _flightKind = kind;
+      return _flight = _fetch(kind);
+    }
+    if (_flightKind == kind) return flight;
+    return flight.then(
+      (_) => _engine._disposed ? Future<bool>.value(false) : _request(kind),
+    );
+  }
+
+  Future<bool> _fetch(_Load kind) async {
     final request = ChatsPageRequest(
       list: id,
       limit: _engine.config.pageSize,
-      cursor: _cursor,
+      cursor: kind == _Load.page ? _cursor : null,
     );
-    _loading = true;
-    _error = null;
+    // A refresh is quiet: the rows are there and stay.
+    if (kind != _Load.refresh) {
+      _loading = true;
+      _error = null;
+    }
     _during = {};
     _publish();
     try {
@@ -936,11 +1068,11 @@ final class _BaseList<C> implements ChatFolderView<C> {
         () => _engine.source.fetchPage(request),
       );
       if (_engine._disposed) return false;
-      _apply(page, _during!);
+      _apply(page, _during!, kind);
       return true;
     } catch (error, stackTrace) {
       if (_engine._disposed) return false;
-      _error = error;
+      if (kind != _Load.refresh) _error = error;
       _engine.onError?.call(error, stackTrace);
       return false;
     } finally {
@@ -951,11 +1083,15 @@ final class _BaseList<C> implements ChatFolderView<C> {
     }
   }
 
-  void _apply(ChatsPage<C> page, Set<String> during) {
+  void _apply(ChatsPage<C> page, Set<String> during, _Load kind) {
     final engine = _engine;
     final adapter = engine.adapter;
     final ids = <String>{};
-    var frontier = _frontier;
+    final first = !_started || kind == _Load.reload;
+    final ends = page.nextCursor == null || page.chats.isEmpty;
+    var frontier = first ? null : _frontier;
+    // The lowest place this page reached.
+    ChatPosition? tail;
     for (final chat in page.chats) {
       final chatId = adapter.idOf(chat);
       ids.add(chatId);
@@ -963,32 +1099,45 @@ final class _BaseList<C> implements ChatFolderView<C> {
       // update has replaced since.
       if (adapter.listOf(chat) == id && adapter.isListed(chat)) {
         final position = adapter.positionOf(chat);
-        if (!position.isPinned &&
-            (frontier == null || frontier.isAbove(position))) {
-          frontier = position;
+        if (!position.isPinned) {
+          if (frontier == null || frontier.isAbove(position)) {
+            frontier = position;
+          }
+          if (tail == null || tail.isAbove(position)) tail = position;
         }
       }
       if (during.contains(chatId) && !engine._outruns(chat)) continue;
       engine._incoming(chat);
     }
-    final first = !_started;
-    if (first) {
-      // The first page replaces what was known of this list.
-      final gone = [
-        for (final entry in engine._chats.entries)
-          if (adapter.listOf(entry.value) == id &&
-              !ids.contains(entry.key) &&
-              !during.contains(entry.key))
-            entry.key,
-      ];
+    if (first || kind == _Load.refresh) {
+      // The first page replaces what was known of this list. A refresh
+      // replaces only the part the page covers: as far down as its last
+      // chat, or all of the list when the page is all of it.
+      final gone = <String>[];
+      for (final entry in engine._chats.entries) {
+        final chatId = entry.key;
+        if (ids.contains(chatId) || during.contains(chatId)) continue;
+        // Where the server has it, not where a local change put it.
+        final chat = engine._server[chatId] ?? entry.value;
+        if (adapter.listOf(chat) != id) continue;
+        if (!first && !ends) {
+          final position = adapter.positionOf(chat);
+          if (position.isPinned || tail == null || tail.isAbove(position)) {
+            continue;
+          }
+        }
+        gone.add(chatId);
+      }
       for (final chatId in gone) {
         engine._store(chatId, null);
       }
     }
     _frontier = frontier;
-    _cursor = page.nextCursor;
-    _started = true;
-    _complete = page.nextCursor == null || page.chats.isEmpty;
+    if (kind != _Load.refresh) {
+      _cursor = page.nextCursor;
+      _started = true;
+      _complete = ends;
+    }
     totalCount = page.totalCount ?? totalCount;
     engine._commit(full: {this}, reset: first);
   }
