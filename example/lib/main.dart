@@ -4,6 +4,7 @@ import 'package:steady_chat_list/steady_chat_list.dart';
 
 import 'demo.dart';
 import 'pages/chat_pages.dart';
+import 'pages/inbox_pages.dart';
 import 'pages/simple_pages.dart';
 
 Future<void> main() async {
@@ -113,6 +114,36 @@ final List<DemoPage> demoPages = [
   ),
 ];
 
+/// The demos of the chat list (the inbox), under their own heading in
+/// the menu.
+final List<DemoPage> inboxPages = [
+  DemoPage(
+    id: 'inbox',
+    title: 'Chat list',
+    subtitle: 'ChatListEngine on a backend with 5,000 chats: paging, live '
+        'updates, pins, folders with unread counts, optimistic actions, '
+        'find a chat, pull to refresh.',
+    icon: Icons.inbox,
+    builder: (context) => const InboxPage(),
+  ),
+  DemoPage(
+    id: 'inbox-simple',
+    title: 'Simple chat list',
+    subtitle: 'SteadyInbox.list: hand it a List and call setState. Rows '
+        'come, go and move with an animation you can replace.',
+    icon: Icons.view_list,
+    builder: (context) => const SimpleInboxPage(),
+  ),
+  DemoPage(
+    id: 'inbox-snapshot',
+    title: 'Chat list from a snapshot',
+    subtitle: 'A ChatListStore keeps the top of the list: on the next '
+        'launch it is on screen before the server answers, also offline.',
+    icon: Icons.offline_bolt,
+    builder: (context) => const InboxSnapshotPage(),
+  ),
+];
+
 class ExampleApp extends StatefulWidget {
   const ExampleApp({super.key, required this.demo});
 
@@ -135,7 +166,7 @@ class _ExampleAppState extends State<ExampleApp> {
     final preferences = widget.demo.preferences;
     // The open page is remembered too, so a reload returns to it.
     final saved = preferences.getString(_pagePref);
-    _page = demoPages.firstWhere(
+    _page = [...demoPages, ...inboxPages].firstWhere(
       (page) => page.id == saved,
       orElse: () => demoPages.first,
     );
@@ -279,7 +310,7 @@ class _Shell extends StatelessWidget {
 }
 
 /// The left menu: one tile per demo, with what it demonstrates below the
-/// title.
+/// title; the message list first, then the chat list.
 class _Menu extends StatelessWidget {
   const _Menu({
     required this.page,
@@ -292,6 +323,16 @@ class _Menu extends StatelessWidget {
   final bool dark;
   final ValueChanged<DemoPage> onSelect;
   final ValueChanged<bool> onDark;
+
+  Widget _tile(DemoPage entry, ColorScheme scheme) => ListTile(
+        selected: entry.id == page.id,
+        selectedTileColor: scheme.secondaryContainer,
+        leading: Icon(entry.icon),
+        title: Text(entry.title),
+        subtitle: Text(entry.subtitle, style: const TextStyle(fontSize: 12)),
+        isThreeLine: true,
+        onTap: () => onSelect(entry),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -317,19 +358,19 @@ class _Menu extends StatelessWidget {
             child: ListView(
               padding: const EdgeInsets.symmetric(vertical: 4),
               children: [
-                for (final entry in demoPages)
-                  ListTile(
-                    selected: entry.id == page.id,
-                    selectedTileColor: scheme.secondaryContainer,
-                    leading: Icon(entry.icon),
-                    title: Text(entry.title),
-                    subtitle: Text(
-                      entry.subtitle,
-                      style: const TextStyle(fontSize: 12),
+                for (final entry in demoPages) _tile(entry, scheme),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                  child: Text(
+                    'CHAT LIST (INBOX)',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.primary,
                     ),
-                    isThreeLine: true,
-                    onTap: () => onSelect(entry),
                   ),
+                ),
+                for (final entry in inboxPages) _tile(entry, scheme),
               ],
             ),
           ),
