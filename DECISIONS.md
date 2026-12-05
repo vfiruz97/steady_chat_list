@@ -393,6 +393,18 @@ Telegram loads 100 because it loads everything eagerly. This list loads on deman
 **D136. A list is paged when it is first asked for.**
 `start()` loads the main list. The archive, or any other id the adapter returns from `listOf`, loads its first page on the first `loadMore()` of its view, so an app without an archive never requests one.
 
+**D137. A view reports its changes as batches: the new rows and the steps to them.**
+The draft has a stream of single operations. A list widget must apply all steps of one change together and then show the new rows; with single operations it can't tell where a change ends. `ChatListChange` carries the rows after the change and the steps in the order removals (bottom up), moves, insertions (top down), updates. Every index counts in the list as it is after the steps before it, which is what `AnimatedList` expects. An app that does not animate ignores the steps and shows `chats`.
+
+**D138. Only a chat whose position changed can move, and it takes one step at most.**
+The chats whose position did not change keep their order among themselves, so the view never compares whole lists. Each chat that changed is taken out and put back among the rows already settled; when it is still between the same neighbours there is no step (the draft's "content only is not a move", and also a new sort value that changes nothing on screen). When several chats change place in one batch the number of moves is not always the smallest possible, but no chat moves twice. A property test replays the steps of random changes on a second list and compares.
+
+**D139. The first page of a list is a reset, not fifty insertions.**
+As in the draft. `isReset` tells a widget to show the rows without animating. An empty first page reports nothing; the load state says the list is complete.
+
+**D140. "Changed" is what the adapter's `equals` says.**
+A row is updated when `equals(old, new)` is false. A chat that moved and changed gets a move and an update. An equal chat in the same place reports nothing, and `chats` stays the same list object.
+
 ## Known limits
 
 **L1. Stale pages are the controller's job.** The store accepts whatever it is given. Two cases can make a late page wrong and are excluded in the property test: a late "this is the newest" answer, and a page fetched before an orphan was evicted. Generations and single flight (§15, milestone 2) drop such pages before they reach the store.

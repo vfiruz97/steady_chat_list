@@ -174,3 +174,54 @@ ChatListEngine<Chat> engineFor(
       config: ChatListConfig(pageSize: pageSize),
       onError: errors == null ? null : (error, stackTrace) => errors.add(error),
     );
+
+/// Lets the stream events that are waiting be delivered.
+Future<void> pump() => Future<void>.delayed(Duration.zero);
+
+/// Listens to a view and replays every step on its own list, the way a
+/// list widget would.
+class Recorder {
+  Recorder(this.view) : mirror = List<Chat>.of(view.chats) {
+    _subscription = view.changes.listen((change) {
+      changes.add(change);
+      if (change.isReset) {
+        mirror = List<Chat>.of(change.chats);
+        return;
+      }
+      for (final op in change.ops) {
+        switch (op) {
+          case ChatRowInserted<Chat>(:final index, :final chat):
+            mirror.insert(index, chat);
+          case ChatRowRemoved<Chat>(:final index, :final chat):
+            final gone = mirror.removeAt(index);
+            if (gone.id != chat.id) mistakes.add('removed ${gone.id}: $op');
+          case ChatRowMoved<Chat>(:final from, :final to, :final chat):
+            final moved = mirror.removeAt(from);
+            if (moved.id != chat.id) mistakes.add('moved ${moved.id}: $op');
+            mirror.insert(to, chat);
+          case ChatRowUpdated<Chat>(:final index, :final chat, :final previous):
+            if (mirror[index].id != chat.id || previous.id != chat.id) {
+              mistakes.add('updated ${mirror[index].id}: $op');
+            }
+            mirror[index] = chat;
+        }
+      }
+      if (ids(mirror).join(',') != ids(change.chats).join(',')) {
+        mistakes.add('steps gave ${ids(mirror)}, not ${ids(change.chats)}');
+      }
+    });
+  }
+
+  final ChatFolderView<Chat> view;
+  final List<ChatListChange<Chat>> changes = [];
+
+  /// What went wrong while replaying; must stay empty.
+  final List<String> mistakes = [];
+  List<Chat> mirror;
+  late final StreamSubscription<ChatListChange<Chat>> _subscription;
+
+  /// The steps of the last change, as text.
+  List<String> get lastOps => [for (final op in changes.last.ops) '$op'];
+
+  Future<void> cancel() => _subscription.cancel();
+}

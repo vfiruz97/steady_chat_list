@@ -1,5 +1,6 @@
 import 'package:meta/meta.dart';
 
+import 'chat_list_change.dart';
 import 'chat_list_id.dart';
 
 /// How far one list of chats is loaded.
@@ -68,6 +69,14 @@ abstract interface class ChatFolderView<C> {
   /// The chats to show, top first. The list can't be changed, and it is
   /// the same object until something in it changes.
   List<C> get chats;
+
+  /// Every change of [chats], with the steps from the rows before to the
+  /// rows after: what a list widget animates.
+  ///
+  /// ```dart
+  /// view.changes.listen((change) => setState(() => rows = change.chats));
+  /// ```
+  Stream<ChatListChange<C>> get changes;
 
   /// How far the list is loaded.
   ChatListLoadState get loadState;

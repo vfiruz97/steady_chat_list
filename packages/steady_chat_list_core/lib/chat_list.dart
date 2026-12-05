@@ -16,6 +16,7 @@ library;
 
 export 'src/chat_list/chat_folder_view.dart';
 export 'src/chat_list/chat_list_adapter.dart';
+export 'src/chat_list/chat_list_change.dart';
 export 'src/chat_list/chat_list_config.dart';
 export 'src/chat_list/chat_list_engine.dart';
 export 'src/chat_list/chat_list_id.dart';
