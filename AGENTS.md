@@ -7,6 +7,7 @@
 ## What this package is for
 
 - A message list for chat apps that never moves under the reader: paging, new messages, edits and jumps keep the visible message where it is.
+- Since 0.2 also the chat list (the inbox): the list of conversations, with paging, live updates, pins, folders and animated rows.
 - It is published on pub.dev and used in a production app. A regression reaches real users with the next release.
 - It must stay simple to use and fit any chat app. When a change makes the public API harder to use, look for another way first.
 
@@ -19,6 +20,14 @@
 - Do not infer that two messages are neighbours from their ids. Only a server page proves it.
 - Do not call app callbacks during build or layout.
 - Every public symbol has a dartdoc comment with a short example.
+
+## Two lists, kept apart
+
+- The message list and the chat list share a package and nothing else. The chat list lives in `lib/src/chat_list/` of the core and of the Flutter package, behind its own libraries: `package:steady_chat_list_core/chat_list.dart` and `package:steady_chat_list/chat_list.dart`. Its tests are in `test/chat_list/` of each package, with their own `support.dart`.
+- The main libraries (`steady_chat_list.dart`, `steady_chat_list_core.dart`) export nothing of the chat list, and chat list code imports nothing of the message list. `test/chat_list/isolation_test.dart` in both packages checks it. Do not weaken it: apps in production import the main library, and a new name there can clash with theirs.
+- A change for the chat list must not touch a file of the message list, and the other way round. If one seems to need the other, stop and ask.
+- The chat list has its own section in `DECISIONS.md` (from D124) and its own rules in `AI_GUIDE.md` (I1 to I15).
+- The chat list uses one `GlobalKey` for every built row, so a row keeps its state when it moves (D164). The rule against a `GlobalKey` per item in `CONTRIBUTING.md` is for the message list.
 
 ## How to fix a bug
 
@@ -35,7 +44,9 @@
 - Where each kind of test goes:
   - store, segments, policies: unit tests in `steady_chat_list_core/test`;
   - controller behaviour without widgets: `controller_test.dart` and `controller_more_test.dart`, with `FakeViewport`;
-  - anything that scrolls or is drawn: widget tests with `ListHarness`.
+  - anything that scrolls or is drawn: widget tests with `ListHarness`;
+  - the chat list: engine tests in `steady_chat_list_core/test/chat_list` (`FakeChats`, `Recorder`), widget tests in `steady_chat_list/test/chat_list` (`InboxHarness`).
+- In a widget test, do not `await` a real future (a stream subscription's `cancel()`, anything after `tester.runAsync`) and then call `pump`: the test stops without failing. Use `unawaited`.
 - A test that waits a fixed time can pass by luck. When a change moves a request earlier or later, read a failing test before you change its expectation: decide whether the test or the code is wrong.
 - Never weaken an assertion to make a test pass. If an expectation is out of date, say why in the commit message.
 - Before you finish, from the repo root:
@@ -80,4 +91,5 @@
 - **Overlays on the list.** The package cannot be told that part of the viewport is covered by a header. Apps work around it with fixed insets. A `coveredTop` setting is the planned fix.
 - **Read state.** The package expects the server to send where reading stopped. An app that only has an unread count has to set and clear `ReadState` by hand, and stale state draws the divider in the wrong place.
 - **Estimated extents.** Until the last row of a window is laid out, the end of the content is an estimate. Do not aim a scroll at `maxScrollExtent` unless that row is built (D123).
+- **The chat list is new.** It has been run by its tests, its benchmarks and the example in Chrome, not in a real app and not on Android or iOS. It does not restore its scroll position, and a jump to a row thousands of rows away is one long frame (L6).
 - **Platforms.** Most verification so far was on web. Say so when a change has not been run on Android or iOS.

@@ -12,12 +12,14 @@ Thanks for helping. This page covers how the repository is laid out, how to run 
 
 | Path | What it is |
 | --- | --- |
-| `packages/steady_chat_list_core` | Pure Dart: keys, store, segments, hub, policies. No Flutter imports. |
-| `packages/steady_chat_list` | Flutter: controller, view, default widgets. |
+| `packages/steady_chat_list_core` | Pure Dart: keys, store, segments, hub, policies. No Flutter imports. The engine of the chat list (the inbox) is in `lib/src/chat_list`, behind `chat_list.dart`. |
+| `packages/steady_chat_list` | Flutter: controller, view, default widgets. The widgets of the chat list are in `lib/src/chat_list`, behind `chat_list.dart`. |
 | `packages/steady_chat_list_drift` | Drift (SQLite) cache. |
 | `example` | Demo app. |
 | `benchmarks` | Host app for device tests and benchmarks, and `RESULTS.md`. |
 | `DECISIONS.md` | Design decisions with their reasons. The `§` numbers in code comments and tests refer to the internal specification. |
+
+The message list and the chat list are kept apart: the main libraries export nothing of the chat list, neither imports the other, and an isolation test in each package checks it. Keep a change inside one of them.
 
 The packages are linked with `pubspec_overrides.yaml`. There is no pub workspace and no melos, so nothing needs to be installed besides Flutter.
 
@@ -62,17 +64,23 @@ Benchmarks (run them when you touch the store, the controller or the view, and u
 ```sh
 (cd packages/steady_chat_list_core && dart run benchmark/store_benchmark.dart)
 (cd packages/steady_chat_list && flutter test benchmark/controller_benchmark_test.dart)
+
+# the chat list: the engine, and frame times in profile mode
+(cd packages/steady_chat_list_core && dart run benchmark/chat_list_benchmark.dart)
+(cd benchmarks && flutter drive --profile -d <device> \
+  --driver=test_driver/integration_test.dart \
+  --target=integration_test/chat_list_performance_test.dart)
 ```
 
 ## Rules for code
 
 - **Minimum SDK is Dart 3.5 / Flutter 3.24.** Don't use newer language features (wildcard variables, null-aware elements, dot shorthands) or newer framework APIs. If you have an older Flutter installed, run the tests with it too.
-- **Tests first.** Store and policy logic gets unit tests in the core; controller behavior gets headless tests with `FakeChatServer` and `FakeViewport`; anything visual gets a widget test.
+- **Tests first.** Store and policy logic gets unit tests in the core; controller behavior gets headless tests with `FakeChatServer` and `FakeViewport`; anything visual gets a widget test. The chat list has its own tests and helpers in `test/chat_list/` of the core and of the Flutter package.
 - **The core has no Flutter imports** and depends only on `meta`.
 - **No new dependencies** beyond `meta`, `collection`, `flutter`, `shared_preferences`, `intl`, `drift`, `drift_flutter` and `sqlite3_flutter_libs` without a reason in `DECISIONS.md`.
 - **No Material or Cupertino imports in the packages.** Use `package:flutter/widgets.dart`; `material.dart` is deprecated in new Flutter versions.
 - **Public API:** every public symbol has a dartdoc comment, and classes have a short example. Use `final class`, `sealed` and `@immutable`. No `dynamic`, no global singletons.
-- **Performance rules are requirements.** Don't rebuild the whole list for one message, don't copy the store per frame, don't add a `GlobalKey` per item.
+- **Performance rules are requirements.** Don't rebuild the whole list for one message, don't copy the store per frame, don't add a `GlobalKey` per item (the chat list has one per built row, see D164).
 - **Never infer contiguity from ids.** Only a server page proves that no message is missing between two keys.
 - **App callbacks are never called during build or layout**, and a throwing callback must not break the list.
 
