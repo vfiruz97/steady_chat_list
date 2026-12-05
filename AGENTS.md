@@ -29,6 +29,19 @@
 - The chat list has its own section in `DECISIONS.md` (from D124) and its own rules in `AI_GUIDE.md` (I1 to I15).
 - The chat list uses one `GlobalKey` for every built row, so a row keeps its state when it moves (D164). The rule against a `GlobalKey` per item in `CONTRIBUTING.md` is for the message list.
 
+## How to add a feature
+
+1. **Check the plan against the code first.** A specification, also one written by an assistant, is a claim. Compare it with what the package does and with what apps already use, write down where they differ, and agree on the differences before the first line.
+2. **Decide what the feature may touch.** A new kind of thing gets its own folder and its own library, like the chat list. Start with the isolation test: the main libraries export nothing new, and the new code imports nothing it should not.
+3. **Pick names that cannot clash.** Apps import the whole library. Look for the name in the apps that use the package before you take a common one.
+4. **Small steps, one commit each.** Every step ends with its tests and with `tool/check.sh` passing. Run `BASE=develop tool/check.sh` and read the list of existing files that differ: for a new feature it should list none of the existing sources and tests.
+5. **Tests in the same step, with real shapes** (see the next section). Run `COVERAGE=1 tool/check.sh`: delete code no test can reach instead of leaving it.
+6. **Run it on the minimum SDK** before the feature is done: `MIN_FLUTTER=<path to Flutter 3.24>/bin tool/check.sh`. The analyzer of a new SDK accepts APIs the old one does not have.
+7. **Benchmark before you write the docs.** The chat list passed all its tests and still had a frame of 58 ms and one of 320 ms; the benchmark found both. Put the numbers in `benchmarks/RESULTS.md`, also the ones that are not good.
+8. **Run the example in a browser**, click through the new pages, and say that you did.
+9. **Docs, changelogs and the version last**, when the API has stopped moving: both READMEs, `AI_GUIDE.md`, this file and `CONTRIBUTING.md` if the layout or a rule changed, the four changelogs. Compile every snippet before you write it down; `tool/doc_snippets.sh` checks only the complete programs.
+10. **Say what is not done.** What was not run on a device, what is slow, what the feature does not do yet: in the changelog and in the known weak spots below.
+
 ## How to fix a bug
 
 1. **Reproduce it in a test first.** Write the failing test before touching the code, and see it fail for the reported reason. `packages/steady_chat_list/test/support/` has `ListHarness` (a real `MessageListView`), `FakeChatServer` and `FakeViewport`.
@@ -49,7 +62,7 @@
 - In a widget test, do not `await` a real future (a stream subscription's `cancel()`, anything after `tester.runAsync`) and then call `pump`: the test stops without failing. Use `unawaited`.
 - A test that waits a fixed time can pass by luck. When a change moves a request earlier or later, read a failing test before you change its expectation: decide whether the test or the code is wrong.
 - Never weaken an assertion to make a test pass. If an expectation is out of date, say why in the commit message.
-- Before you finish, from the repo root:
+- `tool/check.sh` runs everything below, with a time limit for every step. Before you finish, from the repo root:
 
   ```sh
   dart format --set-exit-if-changed .

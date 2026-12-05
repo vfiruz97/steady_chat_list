@@ -38,7 +38,7 @@ cd steady_chat_list
 
 ## Checks
 
-All of these must pass before a pull request is merged:
+All of these must pass before a pull request is merged. `tool/check.sh` runs them in one go (see its first lines for the minimum SDK, coverage and the comparison with a branch):
 
 ```sh
 # from the repository root
