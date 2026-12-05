@@ -15,6 +15,10 @@ class Chat {
     this.version,
     this.read = 0,
     this.muted = false,
+    this.unread = 0,
+    this.marked = false,
+    this.work = false,
+    this.workPin,
   });
 
   final String id;
@@ -37,6 +41,14 @@ class Chat {
   final int read;
   final bool muted;
 
+  /// Unread messages, and "marked as unread" by hand.
+  final int unread;
+  final bool marked;
+
+  /// In the "work" folder of the tests, and its pin there.
+  final bool work;
+  final int? workPin;
+
   Chat copyWith({
     int? order,
     int? rev,
@@ -45,6 +57,8 @@ class Chat {
     int? version,
     int? read,
     bool? muted,
+    int? unread,
+    bool? work,
   }) =>
       Chat(
         id,
@@ -57,6 +71,10 @@ class Chat {
         version: version ?? this.version,
         read: read ?? this.read,
         muted: muted ?? this.muted,
+        unread: unread ?? this.unread,
+        marked: marked,
+        work: work ?? this.work,
+        workPin: workPin,
       );
 
   @override
@@ -91,7 +109,17 @@ class ChatAdapter extends ChatListAdapter<Chat> {
       a.order == b.order &&
       a.pin == b.pin &&
       a.read == b.read &&
-      a.muted == b.muted;
+      a.muted == b.muted &&
+      a.unread == b.unread;
+
+  @override
+  int unreadCountOf(Chat chat) => chat.unread;
+
+  @override
+  bool isUnread(Chat chat) => chat.unread > 0 || chat.marked;
+
+  @override
+  bool isMuted(Chat chat) => chat.muted;
 }
 
 /// Chats `c1`..`c[count]`; a bigger number is newer, so `c[count]` is the

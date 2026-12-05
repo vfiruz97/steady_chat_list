@@ -35,6 +35,9 @@ abstract class ChatListAdapter<C> {
     int? Function(C chat)? pinRank,
     bool Function(C chat)? isListed,
     int? Function(C chat)? revision,
+    int Function(C chat)? unreadCount,
+    bool Function(C chat)? isUnread,
+    bool Function(C chat)? isMuted,
     bool Function(C a, C b)? equals,
   }) = _FunctionChatListAdapter<C>;
 
@@ -65,6 +68,16 @@ abstract class ChatListAdapter<C> {
   /// default): the copy that arrives last wins.
   int? revisionOf(C chat) => null;
 
+  /// Unread messages in [chat], for `ChatFolderView.unread`.
+  int unreadCountOf(C chat) => 0;
+
+  /// Whether [chat] counts as unread. Override it when a chat can be
+  /// unread without a number: marked by hand, or with a mention only.
+  bool isUnread(C chat) => unreadCountOf(chat) > 0;
+
+  /// Whether [chat] is muted now. Muted chats are counted apart.
+  bool isMuted(C chat) => false;
+
   /// Whether [a] and [b] render the same. A row rebuilds only when this
   /// returns false.
   bool equals(C a, C b) => a == b;
@@ -89,6 +102,9 @@ final class _FunctionChatListAdapter<C> extends ChatListAdapter<C> {
     int? Function(C chat)? pinRank,
     bool Function(C chat)? isListed,
     int? Function(C chat)? revision,
+    int Function(C chat)? unreadCount,
+    bool Function(C chat)? isUnread,
+    bool Function(C chat)? isMuted,
     bool Function(C a, C b)? equals,
   })  : _id = id,
         _order = order,
@@ -96,6 +112,9 @@ final class _FunctionChatListAdapter<C> extends ChatListAdapter<C> {
         _pinRank = pinRank,
         _isListed = isListed,
         _revision = revision,
+        _unreadCount = unreadCount,
+        _isUnread = isUnread,
+        _isMuted = isMuted,
         _equals = equals;
 
   final String Function(C chat) _id;
@@ -104,6 +123,9 @@ final class _FunctionChatListAdapter<C> extends ChatListAdapter<C> {
   final int? Function(C chat)? _pinRank;
   final bool Function(C chat)? _isListed;
   final int? Function(C chat)? _revision;
+  final int Function(C chat)? _unreadCount;
+  final bool Function(C chat)? _isUnread;
+  final bool Function(C chat)? _isMuted;
   final bool Function(C a, C b)? _equals;
 
   @override
@@ -123,6 +145,15 @@ final class _FunctionChatListAdapter<C> extends ChatListAdapter<C> {
 
   @override
   int? revisionOf(C chat) => _revision?.call(chat);
+
+  @override
+  int unreadCountOf(C chat) => _unreadCount?.call(chat) ?? 0;
+
+  @override
+  bool isUnread(C chat) => _isUnread?.call(chat) ?? unreadCountOf(chat) > 0;
+
+  @override
+  bool isMuted(C chat) => _isMuted?.call(chat) ?? false;
 
   @override
   bool equals(C a, C b) => _equals?.call(a, b) ?? a == b;

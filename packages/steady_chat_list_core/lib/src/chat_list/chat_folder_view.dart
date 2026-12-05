@@ -1,6 +1,7 @@
 import 'package:meta/meta.dart';
 
 import 'chat_list_change.dart';
+import 'chat_list_folder.dart';
 import 'chat_list_id.dart';
 
 /// How far one list of chats is loaded.
@@ -84,8 +85,23 @@ abstract interface class ChatFolderView<C> {
   /// Every new [loadState].
   Stream<ChatListLoadState> get loadStates;
 
-  /// Number of chats in the whole list, when the server tells.
+  /// Number of chats in the whole list, when the server tells. For a
+  /// folder: the number of its chats once every list it draws from is
+  /// loaded to the end.
   int? get totalCount;
+
+  /// How many of the loaded chats of this list are unread, read with the
+  /// adapter's `isUnread`, `unreadCountOf` and `isMuted`. Chats further
+  /// down than the pages loaded so far are not counted, so the numbers
+  /// are final only when [loadState] is complete.
+  ///
+  /// ```dart
+  /// if (!view.unread.isEmpty) showBadge(view.unread.chats);
+  /// ```
+  ChatListUnread get unread;
+
+  /// Every new [unread].
+  Stream<ChatListUnread> get unreadChanges;
 
   /// Loads the next page (the first one when nothing is loaded yet).
   /// Calls made while a page is loading share that request.

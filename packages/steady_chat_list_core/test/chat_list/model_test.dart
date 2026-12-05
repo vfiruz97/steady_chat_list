@@ -132,6 +132,9 @@ void main() {
       expect(adapter.pinRankOf(chat), isNull);
       expect(adapter.isListed(chat), isTrue);
       expect(adapter.revisionOf(chat), isNull);
+      expect(adapter.unreadCountOf(chat), 0);
+      expect(adapter.isUnread(chat), isFalse);
+      expect(adapter.isMuted(chat), isFalse);
       expect(adapter.equals(chat, chat), isTrue);
       expect(adapter.equals(chat, const Chat('42', 7)), isFalse);
       expect(adapter.positionOf(chat), const ChatPosition(id: '42', order: 7));
@@ -145,6 +148,8 @@ void main() {
         pinRank: (chat) => chat.pin,
         isListed: (chat) => !chat.left,
         revision: (chat) => chat.rev,
+        unreadCount: (chat) => chat.rev,
+        isMuted: (chat) => chat.left,
         equals: (a, b) => a.rev == b.rev,
       );
       const chat = Chat('42', 7, pin: 3, archived: true, left: true);
@@ -155,6 +160,16 @@ void main() {
       expect(adapter.pinRankOf(chat), 3);
       expect(adapter.isListed(chat), isFalse);
       expect(adapter.revisionOf(const Chat('42', 7, rev: 6)), 6);
+      expect(adapter.unreadCountOf(const Chat('42', 7, rev: 6)), 6);
+      expect(adapter.isUnread(const Chat('42', 7, rev: 6)), isTrue);
+      expect(adapter.isUnread(const Chat('42', 7)), isFalse);
+      expect(adapter.isMuted(chat), isTrue);
+      final marked = ChatListAdapter<Chat>.from(
+        id: (chat) => chat.id,
+        order: (chat) => chat.order,
+        isUnread: (chat) => true,
+      );
+      expect(marked.isUnread(chat), isTrue);
       expect(adapter.equals(chat, const Chat('other', 1)), isTrue);
       expect(adapter.equals(chat, const Chat('42', 7, rev: 1)), isFalse);
       expect(
@@ -173,6 +188,9 @@ void main() {
       expect(adapter.pinRankOf(chat), isNull);
       expect(adapter.isListed(chat), isTrue);
       expect(adapter.revisionOf(chat), isNull);
+      expect(adapter.unreadCountOf(chat), 0);
+      expect(adapter.isUnread(chat), isFalse);
+      expect(adapter.isMuted(chat), isFalse);
       expect(adapter.equals(chat, chat), isTrue);
       expect(adapter.equals(chat, const Chat('42', 7)), isFalse);
     });

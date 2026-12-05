@@ -453,6 +453,21 @@ The draft resets the retry wait "when the connection returns". The engine has no
 **D156. Without `fetchChats`, a patch for an unknown chat refreshes the first page once per chat.**
 As in the draft, with a limit: a chat the first page does not have is remembered, so a busy chat far down the list does not start a request with every message. A reload forgets them.
 
+**D157. A folder is a function `contains(chat)`, not a set of rules.**
+The draft gives a folder Telegram's fields (included, excluded, exclude archived, exclude read, exclude muted unless mentioned, kinds, contacts) and a fixed order to evaluate them. Those are one app's rules over one app's chat fields. `ChatListFolder(contains:)` lets the app write its rule in one line over its own class, and "Unread" is a folder like any other. Only the chats that changed are tested again. The folder's id must not be a list of the server, and a folder can't draw from a folder.
+
+**D158. A folder shows its chats as far down as every list it draws from is loaded.**
+The draft only says a folder is not complete until its base lists are. A folder over the main list and the archive, shown down to where the main list is loaded while the archive is not, would get archive chats inserted in the middle later. So the rule of D131 is applied with the highest frontier among its lists: a list that is not loaded at all holds every unpinned row back. `loadMore()` of the folder loads lists that have not started, then the next page of the list that holds rows back.
+
+**D159. Folder pins are a function `pinRank(chat)`; without it a folder has no pins.**
+As in the draft (a folder has its own pinned chats, not those of the main list), in the shape of D127.
+
+**D160. Unread counts: three numbers over the loaded chats, counted when somebody asks.**
+The draft counts "chats" and "notifications" with mentions added. Here `unread` gives unread chats, muted unread chats and unread messages of the chats that are not muted (a chat that is unread without a number counts one), read through three adapter getters; an app with mentions overrides `isUnread`. Chats that are known but not shown yet (below the loaded pages) are counted, because a badge should not go down when a chat is hidden. The numbers are counted again only when `unread` is read or `unreadChanges` has a listener.
+
+**D161. No timer for a mute that ends.**
+The draft has the engine apply the end of a timed mute by a local timer. The engine holds the app's objects and can't change a field in them, and `isMuted` is the app's function. The app sends a `ChatPatched` when its own timer fires.
+
 ## Known limits
 
 **L1. Stale pages are the controller's job.** The store accepts whatever it is given. Two cases can make a late page wrong and are excluded in the property test: a late "this is the newest" answer, and a page fetched before an orphan was evicted. Generations and single flight (§15, milestone 2) drop such pages before they reach the store.

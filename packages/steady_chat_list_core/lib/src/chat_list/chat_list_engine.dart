@@ -4,6 +4,7 @@ import 'chat_folder_view.dart';
 import 'chat_list_adapter.dart';
 import 'chat_list_change.dart';
 import 'chat_list_config.dart';
+import 'chat_list_folder.dart';
 import 'chat_list_id.dart';
 import 'chat_list_source.dart';
 import 'chat_list_store.dart';
@@ -146,6 +147,7 @@ final class ChatListEngine<C> {
   final Map<String, List<ChatMutation<C>>> _mutations = {};
 
   final Map<ChatListId, _BaseList<C>> _lists = {};
+  final Map<ChatListId, _FolderList<C>> _folders = {};
   final Map<String, Set<StreamController<C?>>> _watchers = {};
   final Set<ChatUpdateSource> _sources = {};
   final Set<_Wait> _waits = {};
@@ -212,7 +214,60 @@ final class ChatListEngine<C> {
   /// ```dart
   /// final archive = engine.view(ChatListId.archive);
   /// ```
-  ChatFolderView<C> view(ChatListId list) => _base(list);
+  ChatFolderView<C> view(ChatListId list) => _folders[list] ?? _base(list);
+
+  /// Adds a list the app makes up from loaded chats (a folder tab, an
+  /// "Unread" filter) and returns its view; with the id of a folder that
+  /// exists, changes that folder and its rows. `view(folder.id)` returns
+  /// the same view afterwards.
+  ///
+  /// The folder shows its chats as far down as the lists it draws from
+  /// are loaded, and its `loadMore()` loads their next pages.
+  ///
+  /// ```dart
+  /// final unread = engine.addFolder(
+  ///   ChatListFolder<Chat>(
+  ///     id: const ChatListId('unread'),
+  ///     contains: (chat) => chat.unread > 0,
+  ///   ),
+  /// );
+  /// ```
+  ChatFolderView<C> addFolder(ChatListFolder<C> folder) {
+    if (folder.lists.isEmpty) {
+      throw ArgumentError.value(folder.lists, 'lists', 'Must not be empty');
+    }
+    if (_lists.containsKey(folder.id) ||
+        folder.id == ChatListId.main ||
+        folder.id == ChatListId.archive) {
+      throw ArgumentError.value(folder.id, 'id', 'Is a list of the server');
+    }
+    for (final list in folder.lists) {
+      if (_folders.containsKey(list) || list == folder.id) {
+        throw ArgumentError.value(list, 'lists', 'Is a folder');
+      }
+    }
+    final existing = _folders[folder.id];
+    if (_disposed) return existing ?? (_FolderList<C>(this, folder).._close());
+    _flush();
+    final view =
+        existing ?? (_folders[folder.id] = _FolderList<C>(this, folder));
+    if (existing != null) {
+      view
+        .._folder = folder
+        .._bind();
+    }
+    view
+      .._commit(const {}, full: true)
+      .._recount();
+    return view;
+  }
+
+  /// Removes the folder with [id]. Its view ends its streams.
+  ///
+  /// ```dart
+  /// engine.removeFolder(const ChatListId('work'));
+  /// ```
+  void removeFolder(ChatListId id) => _folders.remove(id)?._close();
 
   _BaseList<C> _base(ChatListId list) =>
       _lists[list] ??= _BaseList<C>(this, list);
@@ -623,6 +678,13 @@ final class ChatListEngine<C> {
       } else {
         list._commit(_touched, full: false);
       }
+      list._recount();
+    }
+    for (final folder in _folders.values) {
+      final hit = folder._bases.any(full.contains);
+      folder
+        .._commit(_touched, full: hit, reset: hit && reset)
+        .._recount();
     }
     _touched.clear();
     if (store != null) {
@@ -679,8 +741,10 @@ final class ChatListEngine<C> {
       }
     }
     for (final list in _lists.values) {
-      unawaited(list._states.close());
-      unawaited(list._changes.close());
+      list._close();
+    }
+    for (final folder in _folders.values) {
+      folder._close();
     }
   }
 }
@@ -728,9 +792,9 @@ enum _Load {
   reload,
 }
 
-/// A list the source pages: the main list, the archive.
-final class _BaseList<C> implements ChatFolderView<C> {
-  _BaseList(this._engine, this.id);
+/// What every view does: keeps its rows sorted and reports their changes.
+abstract base class _View<C> implements ChatFolderView<C> {
+  _View(this._engine, this.id);
 
   final ChatListEngine<C> _engine;
 
@@ -741,39 +805,17 @@ final class _BaseList<C> implements ChatFolderView<C> {
       StreamController<ChatListLoadState>.broadcast();
   final StreamController<ChatListChange<C>> _changes =
       StreamController<ChatListChange<C>>.broadcast();
+  final StreamController<ChatListUnread> _unreads =
+      StreamController<ChatListUnread>.broadcast();
 
   /// The rows shown, top first, and the same rows by chat id.
   List<_Row<C>> _rows = [];
   Map<String, _Row<C>> _shown = {};
   List<C> _chats = List<C>.unmodifiable(const <Never>[]);
-
-  Object? _cursor;
-  bool _started = false;
-
-  /// Whether the rows come from a saved snapshot. Until the first page
-  /// arrives they are all shown.
-  bool _restored = false;
-  bool _complete = false;
-  bool _loading = false;
-  Object? _error;
   ChatListLoadState _state = const ChatListLoadState();
 
-  /// The lowest place a page has reached. While pages remain, an unpinned
-  /// chat below it is not shown: the chats between are not loaded yet.
-  ChatPosition? _frontier;
-
-  Future<bool>? _flight;
-  _Load _flightKind = _Load.page;
-  Future<void>? _reloading;
-
-  /// While a page is on its way: the chats that updates changed since the
-  /// request was sent. The page is older than those updates.
-  Set<String>? _during;
-  Future<void>? _starting;
-  Future<void>? _loadingAll;
-
-  @override
-  int? totalCount;
+  /// The counted unread chats, or null when they must be counted again.
+  ChatListUnread? _unread;
 
   @override
   ChatListLoadState get loadState => _state;
@@ -790,19 +832,61 @@ final class _BaseList<C> implements ChatFolderView<C> {
   @override
   Stream<ChatListChange<C>> get changes => _changes.stream;
 
+  @override
+  ChatListUnread get unread {
+    _engine._flush();
+    return _unread ??= _count();
+  }
+
+  @override
+  Stream<ChatListUnread> get unreadChanges => _unreads.stream;
+
+  /// Whether [chat] belongs to this list, shown or not.
+  bool _member(C chat);
+
   /// The row [id] has in this view now, or null when it is not shown.
-  _Row<C>? _rowOf(String id) {
-    final chat = _engine._chats[id];
-    if (chat == null) return null;
+  _Row<C>? _rowOf(String id);
+
+  ChatListUnread _count() {
     final adapter = _engine.adapter;
-    if (adapter.listOf(chat) != this.id || !adapter.isListed(chat)) return null;
-    final position = adapter.positionOf(chat);
-    final frontier = _frontier;
-    final visible = position.isPinned ||
-        _complete ||
-        (_restored && !_started) ||
-        (frontier != null && !frontier.isAbove(position));
-    return visible ? _Row<C>(position, chat) : null;
+    var chats = 0;
+    var muted = 0;
+    var messages = 0;
+    for (final chat in _engine._chats.values) {
+      if (!_member(chat) || !adapter.isUnread(chat)) continue;
+      if (adapter.isMuted(chat)) {
+        muted++;
+      } else {
+        chats++;
+        final count = adapter.unreadCountOf(chat);
+        messages += count > 0 ? count : 1;
+      }
+    }
+    return ChatListUnread(chats: chats, mutedChats: muted, messages: messages);
+  }
+
+  /// Chats changed: counts again, when somebody listens.
+  void _recount() {
+    if (!_unreads.hasListener) {
+      _unread = null;
+      return;
+    }
+    final next = _count();
+    if (next == _unread) return;
+    _unread = next;
+    _unreads.add(next);
+  }
+
+  void _setState(ChatListLoadState next) {
+    if (next == _state) return;
+    _state = next;
+    if (!_states.isClosed) _states.add(next);
+  }
+
+  void _close() {
+    unawaited(_states.close());
+    unawaited(_changes.close());
+    unawaited(_unreads.close());
   }
 
   /// Works out the rows again and reports the steps from the old rows.
@@ -960,6 +1044,58 @@ final class _BaseList<C> implements ChatFolderView<C> {
     ops.addAll(updates);
     return ops;
   }
+}
+
+/// A list the source pages: the main list, the archive.
+final class _BaseList<C> extends _View<C> {
+  _BaseList(super._engine, super.id);
+
+  Object? _cursor;
+  bool _started = false;
+
+  /// Whether the rows come from a saved snapshot. Until the first page
+  /// arrives they are all shown.
+  bool _restored = false;
+  bool _complete = false;
+  bool _loading = false;
+  Object? _error;
+
+  /// The lowest place a page has reached. While pages remain, an unpinned
+  /// chat below it is not shown: the chats between are not loaded yet.
+  ChatPosition? _frontier;
+
+  Future<bool>? _flight;
+  _Load _flightKind = _Load.page;
+  Future<void>? _reloading;
+
+  /// While a page is on its way: the chats that updates changed since the
+  /// request was sent. The page is older than those updates.
+  Set<String>? _during;
+  Future<void>? _starting;
+  Future<void>? _loadingAll;
+
+  @override
+  int? totalCount;
+
+  @override
+  bool _member(C chat) {
+    final adapter = _engine.adapter;
+    return adapter.listOf(chat) == id && adapter.isListed(chat);
+  }
+
+  @override
+  _Row<C>? _rowOf(String id) {
+    final chat = _engine._chats[id];
+    if (chat == null) return null;
+    if (!_member(chat)) return null;
+    final position = _engine.adapter.positionOf(chat);
+    final frontier = _frontier;
+    final visible = position.isPinned ||
+        _complete ||
+        (_restored && !_started) ||
+        (frontier != null && !frontier.isAbove(position));
+    return visible ? _Row<C>(position, chat) : null;
+  }
 
   void _publish() {
     final next = ChatListLoadState(
@@ -968,9 +1104,10 @@ final class _BaseList<C> implements ChatFolderView<C> {
       isComplete: _complete,
       error: _error,
     );
-    if (next == _state) return;
-    _state = next;
-    if (!_states.isClosed) _states.add(next);
+    _setState(next);
+    for (final folder in _engine._folders.values) {
+      if (folder._bases.contains(this)) folder._publish();
+    }
   }
 
   @override
@@ -1141,4 +1278,99 @@ final class _BaseList<C> implements ChatFolderView<C> {
     totalCount = page.totalCount ?? totalCount;
     engine._commit(full: {this}, reset: first);
   }
+}
+
+/// A list the app makes up from the chats of base lists.
+final class _FolderList<C> extends _View<C> {
+  _FolderList(ChatListEngine<C> engine, this._folder)
+      : super(engine, _folder.id) {
+    _bind();
+  }
+
+  ChatListFolder<C> _folder;
+  List<_BaseList<C>> _bases = const [];
+
+  void _bind() {
+    _bases = [for (final list in _folder.lists) _engine._base(list)];
+    _publish();
+  }
+
+  void _publish() {
+    Object? error;
+    for (final base in _bases) {
+      error ??= base._error;
+    }
+    _setState(
+      ChatListLoadState(
+        hasStarted: _bases.every((base) => base._started),
+        isLoading: _bases.any((base) => base._loading),
+        isComplete: _bases.every((base) => base._complete),
+        error: error,
+      ),
+    );
+  }
+
+  @override
+  int? get totalCount => _state.isComplete ? chats.length : null;
+
+  @override
+  bool _member(C chat) {
+    final adapter = _engine.adapter;
+    return _folder.lists.contains(adapter.listOf(chat)) &&
+        adapter.isListed(chat) &&
+        _folder.contains(chat);
+  }
+
+  @override
+  _Row<C>? _rowOf(String id) {
+    final chat = _engine._chats[id];
+    if (chat == null || !_member(chat)) return null;
+    final adapter = _engine.adapter;
+    final position = ChatPosition(
+      id: id,
+      order: adapter.orderOf(chat),
+      pinRank: _folder.pinRank?.call(chat),
+    );
+    if (position.isPinned) return _Row<C>(position, chat);
+    // Shown down to where every list it draws from is loaded: below
+    // that, chats that belong in between may be missing.
+    for (final base in _bases) {
+      if (base._complete) continue;
+      if (!base._started) {
+        if (base._restored) continue;
+        return null;
+      }
+      final frontier = base._frontier;
+      if (frontier == null || frontier.isAbove(position)) return null;
+    }
+    return _Row<C>(position, chat);
+  }
+
+  @override
+  Future<void> loadMore() async {
+    final unstarted = [
+      for (final base in _bases)
+        if (!base._started) base,
+    ];
+    if (unstarted.isNotEmpty) {
+      await Future.wait([for (final base in unstarted) base.loadMore()]);
+      return;
+    }
+    // The list whose pages end highest is the one that holds rows back.
+    _BaseList<C>? next;
+    for (final base in _bases) {
+      if (base._complete) continue;
+      final frontier = base._frontier;
+      final best = next?._frontier;
+      if (next == null ||
+          (best != null && (frontier == null || frontier.isAbove(best)))) {
+        next = base;
+      }
+    }
+    await next?.loadMore();
+  }
+
+  @override
+  Future<void> loadAll() =>
+      Future.wait([for (final base in _bases) base.loadAll()]);
 }
