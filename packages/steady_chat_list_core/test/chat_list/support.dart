@@ -204,12 +204,18 @@ ChatListEngine<Chat> engineFor(
   List<Object>? errors,
   ChatMerge<Chat>? merge,
   Duration batchWindow = Duration.zero,
+  ChatListStore<Chat>? store,
+  ChatListConfig? config,
+  DateTime Function()? clock,
 }) =>
     ChatListEngine<Chat>(
       source: server,
       adapter: FakeChats.adapter,
       merge: merge,
-      config: ChatListConfig(pageSize: pageSize, batchWindow: batchWindow),
+      store: store,
+      clock: clock,
+      config: config ??
+          ChatListConfig(pageSize: pageSize, batchWindow: batchWindow),
       onError: errors == null ? null : (error, stackTrace) => errors.add(error),
     );
 

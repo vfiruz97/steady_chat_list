@@ -6,6 +6,7 @@ import 'chat_list_change.dart';
 import 'chat_list_config.dart';
 import 'chat_list_id.dart';
 import 'chat_list_source.dart';
+import 'chat_list_store.dart';
 import 'chat_list_update.dart';
 import 'chat_position.dart';
 
@@ -106,8 +107,10 @@ final class ChatListEngine<C> {
     required this.adapter,
     this.config = const ChatListConfig(),
     this.merge,
+    this.store,
     this.onError,
-  });
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   /// The app's backend.
   final ChatListSource<C> source;
@@ -120,6 +123,15 @@ final class ChatListEngine<C> {
 
   /// Combines the stored and the incoming copy of a chat.
   final ChatMerge<C>? merge;
+
+  /// Where the top of the lists is kept between launches, so the list
+  /// shows at once on the next one. Null: nothing is kept.
+  final ChatListStore<C>? store;
+
+  final DateTime Function() _clock;
+  bool _restoring = false;
+  bool _unsaved = false;
+  Timer? _saveTimer;
 
   /// Receives failed requests, errors of update streams and updates that
   /// could not be applied.
@@ -212,6 +224,7 @@ final class ChatListEngine<C> {
   /// ```
   Future<void> start() {
     if (_disposed) return Future<void>.value();
+    _restore();
     if (_sourceUpdates == null) {
       try {
         _sourceUpdates = addSource(source.updates, name: 'source');
@@ -442,17 +455,106 @@ final class ChatListEngine<C> {
     _commit();
   }
 
-  /// Brings every view up to date with the chats in [_touched]. [paged]
-  /// got a page: what it shows is worked out again from every chat.
-  void _commit({_BaseList<C>? paged, bool reset = false}) {
+  /// Shows the saved snapshot until the first page of each list arrives.
+  void _restore() {
+    final store = this.store;
+    if (store == null || _restoring) return;
+    _restoring = true;
+    void failed(Object error, StackTrace stackTrace) {
+      if (!_disposed) onError?.call(error, stackTrace);
+    }
+
+    try {
+      final loaded = store.load();
+      if (loaded is Future<ChatListSnapshot<C>?>) {
+        unawaited(loaded.then(_restored).catchError(failed));
+      } else {
+        _restored(loaded);
+      }
+    } catch (error, stackTrace) {
+      failed(error, stackTrace);
+    }
+  }
+
+  void _restored(ChatListSnapshot<C>? snapshot) {
+    if (_disposed || snapshot == null) return;
+    final restored = <_BaseList<C>>{};
+    for (final chat in snapshot.chats) {
+      final id = adapter.idOf(chat);
+      final list = _base(adapter.listOf(chat));
+      // What the server already sent is newer than the snapshot.
+      if (list._started || _chats.containsKey(id)) continue;
+      _chats[id] = chat;
+      _touched.add(id);
+      list._restored = true;
+      restored.add(list);
+    }
+    for (final list in restored) {
+      list.totalCount ??= snapshot.totalCounts[list.id];
+    }
+    if (restored.isNotEmpty) _commit(full: restored, reset: true);
+  }
+
+  void _save() {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    final store = this.store;
+    if (store == null || !_unsaved) return;
+    final main = _lists[ChatListId.main];
+    // Without the first page there is nothing newer than the old snapshot.
+    if (main == null || !main._started) return;
+    _unsaved = false;
+    final chats = <C>[];
+    final totals = <ChatListId, int>{};
     for (final list in _lists.values) {
-      if (identical(list, paged)) {
+      if (!list._started) continue;
+      final limit = identical(list, main)
+          ? config.snapshotChatLimit
+          : config.snapshotOtherListLimit;
+      for (final row in list._rows.take(limit)) {
+        // Not the local changes the server has not confirmed.
+        chats.add(_server[row.id] ?? row.chat);
+      }
+      final total = list.totalCount;
+      if (total != null) totals[list.id] = total;
+    }
+    final snapshot = ChatListSnapshot<C>(
+      chats: chats,
+      savedAt: _clock(),
+      totalCounts: totals,
+    );
+    final report = onError;
+    try {
+      final saved = store.save(snapshot);
+      if (saved is Future<void>) {
+        unawaited(
+          saved.catchError(
+            (Object error, StackTrace stackTrace) =>
+                report?.call(error, stackTrace),
+          ),
+        );
+      }
+    } catch (error, stackTrace) {
+      report?.call(error, stackTrace);
+    }
+  }
+
+  /// Brings every view up to date with the chats in [_touched]. The lists
+  /// in [full] got a page or a snapshot: what they show is worked out
+  /// again from every chat.
+  void _commit({Set<_BaseList<C>> full = const {}, bool reset = false}) {
+    for (final list in _lists.values) {
+      if (full.contains(list)) {
         list._commit(_touched, full: true, reset: reset);
       } else {
         list._commit(_touched, full: false);
       }
     }
     _touched.clear();
+    if (store != null) {
+      _unsaved = true;
+      _saveTimer ??= Timer(config.saveThrottle, _save);
+    }
     final window = config.batchWindow;
     if (window > Duration.zero && _window == null) {
       _window = Timer(window, () {
@@ -477,6 +579,8 @@ final class ChatListEngine<C> {
   /// are dropped and nothing is reported any more.
   void dispose() {
     if (_disposed) return;
+    _flush();
+    _save();
     _disposed = true;
     _window?.cancel();
     for (final wait in _waits) {
@@ -558,6 +662,10 @@ final class _BaseList<C> implements ChatFolderView<C> {
 
   Object? _cursor;
   bool _started = false;
+
+  /// Whether the rows come from a saved snapshot. Until the first page
+  /// arrives they are all shown.
+  bool _restored = false;
   bool _complete = false;
   bool _loading = false;
   Object? _error;
@@ -603,6 +711,7 @@ final class _BaseList<C> implements ChatFolderView<C> {
     final frontier = _frontier;
     final visible = position.isPinned ||
         _complete ||
+        (_restored && !_started) ||
         (frontier != null && !frontier.isAbove(position));
     return visible ? _Row<C>(position, chat) : null;
   }
@@ -881,6 +990,6 @@ final class _BaseList<C> implements ChatFolderView<C> {
     _started = true;
     _complete = page.nextCursor == null || page.chats.isEmpty;
     totalCount = page.totalCount ?? totalCount;
-    engine._commit(paged: this, reset: first);
+    engine._commit(full: {this}, reset: first);
   }
 }

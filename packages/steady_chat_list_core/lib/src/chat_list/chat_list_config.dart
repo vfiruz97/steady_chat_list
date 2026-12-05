@@ -13,6 +13,9 @@ class ChatListConfig {
     this.retryMinDelay = const Duration(seconds: 1),
     this.retryMaxDelay = const Duration(seconds: 30),
     this.batchWindow = Duration.zero,
+    this.saveThrottle = const Duration(seconds: 5),
+    this.snapshotChatLimit = 200,
+    this.snapshotOtherListLimit = 10,
   });
 
   /// Chats per page.
@@ -36,6 +39,17 @@ class ChatListConfig {
   /// const ChatListConfig(batchWindow: Duration(milliseconds: 500));
   /// ```
   final Duration batchWindow;
+
+  /// With a store: the longest time a change waits before the snapshot is
+  /// saved. A snapshot is also saved when the engine is disposed.
+  final Duration saveThrottle;
+
+  /// How many chats from the top of the main list a snapshot keeps.
+  final int snapshotChatLimit;
+
+  /// How many chats from the top of every other list (the archive) a
+  /// snapshot keeps.
+  final int snapshotOtherListLimit;
 
   /// The wait before retry number [attempt] (0 = the first retry):
   /// [retryMinDelay] doubled [attempt] times, at most [retryMaxDelay].

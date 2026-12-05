@@ -429,6 +429,15 @@ As in the draft. An error event is passed to `onError` and the stream stays subs
 **D148. `watch(id)` returns a stream for one listener that starts with the current chat.**
 A broadcast stream can't give a late listener the current value. It reports changes of the chat itself (also while the chat is below the loaded pages and not shown in a view), compared with the adapter's `equals`.
 
+**D149. A snapshot holds the app's own chat objects; the store decides how to write them.**
+The engine does not know the app's class, so it can't serialise it. `ChatListStore` has `load`, `save` and `clear`, and each may answer with or without a future: a store that answers at once (memory, preferences already read) puts the saved chats in the first frame. A store that fails is reported to `onError` and treated as empty; the list never depends on it.
+
+**D150. Saved rows are all shown until the first page arrives, then that page replaces them.**
+A snapshot has no frontier, so the rule of D131 would hide every saved chat. Until the first page of a list arrives, its saved rows are shown as they are, and updates apply to them. The first page then replaces what was known of that list (D139), which is how a chat deleted on another device disappears. A snapshot that arrives after the first page is not used for that list.
+
+**D151. What is saved: the top of each loaded list, as the server sent it, at most every five seconds.**
+The draft saves "after changes, throttled". Three limits were added. Nothing is saved before the first page of the main list arrived, so a launch without network can't replace a good snapshot with a worse one. A list that was not loaded in this run is left out. A local change that the server has not confirmed is not saved, so a failed request can't come back as a fact after a restart. `dispose()` saves at once.
+
 ## Known limits
 
 **L1. Stale pages are the controller's job.** The store accepts whatever it is given. Two cases can make a late page wrong and are excluded in the property test: a late "this is the newest" answer, and a page fetched before an orphan was evicted. Generations and single flight (§15, milestone 2) drop such pages before they reach the store.
