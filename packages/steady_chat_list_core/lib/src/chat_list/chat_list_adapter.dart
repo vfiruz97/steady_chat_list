@@ -34,6 +34,7 @@ abstract class ChatListAdapter<C> {
     ChatListId Function(C chat)? list,
     int? Function(C chat)? pinRank,
     bool Function(C chat)? isListed,
+    int? Function(C chat)? revision,
     bool Function(C a, C b)? equals,
   }) = _FunctionChatListAdapter<C>;
 
@@ -56,6 +57,13 @@ abstract class ChatListAdapter<C> {
   /// Whether [chat] is shown at all. Return false for a chat the app knows
   /// but the user has left or hidden.
   bool isListed(C chat) => true;
+
+  /// How new this copy of [chat] is, when the backend can tell: a version
+  /// counter or the time of its last change. A copy with a smaller number
+  /// than the one already known is dropped, so the same change delivered
+  /// twice, or late over a second channel, does no harm. Null (the
+  /// default): the copy that arrives last wins.
+  int? revisionOf(C chat) => null;
 
   /// Whether [a] and [b] render the same. A row rebuilds only when this
   /// returns false.
@@ -80,12 +88,14 @@ final class _FunctionChatListAdapter<C> extends ChatListAdapter<C> {
     ChatListId Function(C chat)? list,
     int? Function(C chat)? pinRank,
     bool Function(C chat)? isListed,
+    int? Function(C chat)? revision,
     bool Function(C a, C b)? equals,
   })  : _id = id,
         _order = order,
         _list = list,
         _pinRank = pinRank,
         _isListed = isListed,
+        _revision = revision,
         _equals = equals;
 
   final String Function(C chat) _id;
@@ -93,6 +103,7 @@ final class _FunctionChatListAdapter<C> extends ChatListAdapter<C> {
   final ChatListId Function(C chat)? _list;
   final int? Function(C chat)? _pinRank;
   final bool Function(C chat)? _isListed;
+  final int? Function(C chat)? _revision;
   final bool Function(C a, C b)? _equals;
 
   @override
@@ -109,6 +120,9 @@ final class _FunctionChatListAdapter<C> extends ChatListAdapter<C> {
 
   @override
   bool isListed(C chat) => _isListed?.call(chat) ?? true;
+
+  @override
+  int? revisionOf(C chat) => _revision?.call(chat);
 
   @override
   bool equals(C a, C b) => _equals?.call(a, b) ?? a == b;

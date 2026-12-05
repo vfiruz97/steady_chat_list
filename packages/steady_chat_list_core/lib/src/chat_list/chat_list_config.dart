@@ -12,6 +12,7 @@ class ChatListConfig {
     this.pageSize = 50,
     this.retryMinDelay = const Duration(seconds: 1),
     this.retryMaxDelay = const Duration(seconds: 30),
+    this.batchWindow = Duration.zero,
   });
 
   /// Chats per page.
@@ -23,6 +24,18 @@ class ChatListConfig {
 
   /// The longest wait between two retries.
   final Duration retryMaxDelay;
+
+  /// How updates are gathered into one change of the rows.
+  ///
+  /// Zero (the default): everything that arrives in one turn of the event
+  /// loop is one change, so nothing waits. A longer time: the first update
+  /// shows at once and what follows within the window shows together when
+  /// it ends, which calms a list that gets hundreds of updates a second.
+  ///
+  /// ```dart
+  /// const ChatListConfig(batchWindow: Duration(milliseconds: 500));
+  /// ```
+  final Duration batchWindow;
 
   /// The wait before retry number [attempt] (0 = the first retry):
   /// [retryMinDelay] doubled [attempt] times, at most [retryMaxDelay].

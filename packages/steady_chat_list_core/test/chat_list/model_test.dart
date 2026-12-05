@@ -131,6 +131,7 @@ void main() {
       expect(adapter.listOf(chat), ChatListId.main);
       expect(adapter.pinRankOf(chat), isNull);
       expect(adapter.isListed(chat), isTrue);
+      expect(adapter.revisionOf(chat), isNull);
       expect(adapter.equals(chat, chat), isTrue);
       expect(adapter.equals(chat, const Chat('42', 7)), isFalse);
       expect(adapter.positionOf(chat), const ChatPosition(id: '42', order: 7));
@@ -143,6 +144,7 @@ void main() {
         list: (chat) => chat.archived ? ChatListId.archive : ChatListId.main,
         pinRank: (chat) => chat.pin,
         isListed: (chat) => !chat.left,
+        revision: (chat) => chat.rev,
         equals: (a, b) => a.rev == b.rev,
       );
       const chat = Chat('42', 7, pin: 3, archived: true, left: true);
@@ -152,6 +154,7 @@ void main() {
       expect(adapter.listOf(const Chat('1', 1)), ChatListId.main);
       expect(adapter.pinRankOf(chat), 3);
       expect(adapter.isListed(chat), isFalse);
+      expect(adapter.revisionOf(const Chat('42', 7, rev: 6)), 6);
       expect(adapter.equals(chat, const Chat('other', 1)), isTrue);
       expect(adapter.equals(chat, const Chat('42', 7, rev: 1)), isFalse);
       expect(
@@ -169,6 +172,7 @@ void main() {
       expect(adapter.listOf(chat), ChatListId.main);
       expect(adapter.pinRankOf(chat), isNull);
       expect(adapter.isListed(chat), isTrue);
+      expect(adapter.revisionOf(chat), isNull);
       expect(adapter.equals(chat, chat), isTrue);
       expect(adapter.equals(chat, const Chat('42', 7)), isFalse);
     });

@@ -405,6 +405,30 @@ As in the draft. `isReset` tells a widget to show the rows without animating. An
 **D140. "Changed" is what the adapter's `equals` says.**
 A row is updated when `equals(old, new)` is false. A chat that moved and changed gets a move and an update. An equal chat in the same place reports nothing, and `chats` stays the same list object.
 
+**D141. An update that arrives while a page is on its way wins over that page.**
+The draft queues updates during the first page and applies them after it. The problem is the same for every page: the request was sent before the update, so its copy of that chat is older, and a first page would also drop a chat that an update just added. Here updates apply at once, and each page request remembers the chats that updates changed or removed since it was sent; the page does not overwrite or bring back those. The page still moves the frontier with its own copy, because that says how far the server got. Without a revision (D142) this is a judgement: an update sent just before the server built the page is shown although the page has the same or a newer copy, and the next update corrects it.
+
+**D142. `revisionOf`: one number per chat instead of versions per field group.**
+The draft drops an event when the engine holds an equal or higher version for the same chat and field group, or an equal or later event time. A chat here is one object, so the adapter returns one number (a version counter or the time of the last change) and a copy with a smaller number than the stored one is dropped. An equal number is taken: it is the same state, and a coarse clock must not hide a change. Without a revision the copy that arrives last wins. This makes the same change over two sources harmless and decides D141 exactly.
+
+**D143. `merge` instead of "read positions only move forward".**
+The engine does not know which fields of the app's chat must not go back. `ChatListEngine(merge:)` gets the stored and the incoming copy, as the message hub's `merge` does, and is used for updates, pages and fetched chats.
+
+**D144. A patch for an unknown chat fetches the chat and is not applied on top.**
+The draft applies the event's effect once the chat is known. The answer of `fetchChats` is the chat as it is after the change, so a patch like "one more unread" would count twice. Patches for several unknown chats in one turn are one request; an update for the chat that arrives during the request wins over the answer. When the source can't load single chats, nothing happens until the head of the list is fetched again (step 6).
+
+**D145. Rows are brought up to date once per turn of the event loop; a time window is an option.**
+The draft rebuilds at most once per 500 ms. That keeps a list half a second behind a new message for a cost that is small here (one change is a copy of the row list). By default everything that arrives in one turn is one change, and reading `chats` is never behind. `ChatListConfig.batchWindow` gives the draft's behaviour for a list with hundreds of updates a second: the first update shows at once, the rest of the window together. Pages and local changes are never held back.
+
+**D146. A local change is a function kept on top of the server's chat.**
+The draft restores "the fields the mutation changed, unless a server event changed them since". The engine can't see fields in the app's class. `update(id, patch)` keeps the patch pending and applies it again on top of every copy the server sends; `rollback()` drops the patch, so the chat shows what the server last sent with the other pending patches still applied; `commit()` writes the patch into the stored copy. That gives the draft's two rules (a server change to another field survives a rollback; a pending change survives a reload) without field tracking. The patch must depend on the chat only. `apply` is for what a server said; `update` is for what the user just did.
+
+**D147. `addSource` reports and isolates; it does not reconnect.**
+As in the draft. An error event is passed to `onError` and the stream stays subscribed (a Dart stream goes on after an error). An update that throws while it is applied (a patch function) is reported and the next one is applied. The same update given to `apply` by the app throws to the app: that is a bug in the caller, not a bad frame from a server.
+
+**D148. `watch(id)` returns a stream for one listener that starts with the current chat.**
+A broadcast stream can't give a late listener the current value. It reports changes of the chat itself (also while the chat is below the loaded pages and not shown in a view), compared with the adapter's `equals`.
+
 ## Known limits
 
 **L1. Stale pages are the controller's job.** The store accepts whatever it is given. Two cases can make a late page wrong and are excluded in the property test: a late "this is the newest" answer, and a page fetched before an orphan was evicted. Generations and single flight (§15, milestone 2) drop such pages before they reach the store.

@@ -12,6 +12,9 @@ class Chat {
     this.left = false,
     this.rev = 0,
     this.serverOrder,
+    this.version,
+    this.read = 0,
+    this.muted = false,
   });
 
   final String id;
@@ -27,7 +30,23 @@ class Chat {
   /// not count a draft.
   final int? serverOrder;
 
-  Chat copyWith({int? order, int? rev, bool? archived, bool? left}) => Chat(
+  /// How new this copy is, when the backend tells.
+  final int? version;
+
+  /// Read position.
+  final int read;
+  final bool muted;
+
+  Chat copyWith({
+    int? order,
+    int? rev,
+    bool? archived,
+    bool? left,
+    int? version,
+    int? read,
+    bool? muted,
+  }) =>
+      Chat(
         id,
         order ?? this.order,
         pin: pin,
@@ -35,10 +54,13 @@ class Chat {
         left: left ?? this.left,
         rev: rev ?? this.rev,
         serverOrder: serverOrder,
+        version: version ?? this.version,
+        read: read ?? this.read,
+        muted: muted ?? this.muted,
       );
 
   @override
-  String toString() => 'Chat($id, $order)';
+  String toString() => 'Chat($id, $order, rev $rev)';
 }
 
 class ChatAdapter extends ChatListAdapter<Chat> {
@@ -61,8 +83,15 @@ class ChatAdapter extends ChatListAdapter<Chat> {
   bool isListed(Chat chat) => !chat.left;
 
   @override
+  int? revisionOf(Chat chat) => chat.version;
+
+  @override
   bool equals(Chat a, Chat b) =>
-      a.rev == b.rev && a.order == b.order && a.pin == b.pin;
+      a.rev == b.rev &&
+      a.order == b.order &&
+      a.pin == b.pin &&
+      a.read == b.read &&
+      a.muted == b.muted;
 }
 
 /// Chats `c1`..`c[count]`; a bigger number is newer, so `c[count]` is the
@@ -105,6 +134,10 @@ class FakeChats implements ChatListSource<Chat> {
   List<Chat> strays = [];
 
   bool canFetchChats = true;
+  bool failFetchChats = false;
+
+  /// While set, chat requests wait for it.
+  Completer<void>? chatGate;
   final List<List<String>> chatRequests = [];
 
   final StreamController<ChatListUpdate<Chat>> pushed =
@@ -155,6 +188,8 @@ class FakeChats implements ChatListSource<Chat> {
   @override
   Future<List<Chat>?> fetchChats(List<String> ids) async {
     chatRequests.add(ids);
+    await chatGate?.future;
+    if (failFetchChats) throw StateError('offline');
     if (!canFetchChats) return null;
     return [
       for (final id in ids)
@@ -167,11 +202,14 @@ ChatListEngine<Chat> engineFor(
   FakeChats server, {
   int pageSize = 3,
   List<Object>? errors,
+  ChatMerge<Chat>? merge,
+  Duration batchWindow = Duration.zero,
 }) =>
     ChatListEngine<Chat>(
       source: server,
       adapter: FakeChats.adapter,
-      config: ChatListConfig(pageSize: pageSize),
+      merge: merge,
+      config: ChatListConfig(pageSize: pageSize, batchWindow: batchWindow),
       onError: errors == null ? null : (error, stackTrace) => errors.add(error),
     );
 

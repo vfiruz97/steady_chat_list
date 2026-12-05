@@ -9,6 +9,80 @@ import 'chat_list_source.dart';
 import 'chat_list_update.dart';
 import 'chat_position.dart';
 
+/// Combines the chat the engine has with the copy that just arrived, for
+/// backends whose copies are not complete or not in order.
+///
+/// ```dart
+/// merge: (current, incoming) => incoming.copyWith(
+///   // A read position never goes back.
+///   readUpTo: max(current.readUpTo, incoming.readUpTo),
+/// ),
+/// ```
+typedef ChatMerge<C> = C Function(C current, C incoming);
+
+/// A stream of updates the engine listens to, returned by
+/// `ChatListEngine.addSource`.
+///
+/// ```dart
+/// final push = engine.addSource(pushMessages.map(toUpdate), name: 'push');
+/// await push.cancel();
+/// ```
+final class ChatUpdateSource {
+  ChatUpdateSource._(this.name);
+
+  /// The name given to `addSource`, for logs.
+  final String? name;
+
+  StreamSubscription<Object?>? _subscription;
+
+  /// Whether the engine still listens: not cancelled, not ended, and the
+  /// engine is not disposed.
+  bool get isActive => _subscription != null;
+
+  /// Stops listening. What the stream already delivered stays.
+  Future<void> cancel() async {
+    final subscription = _subscription;
+    _subscription = null;
+    await subscription?.cancel();
+  }
+}
+
+/// A change the app made before the server confirmed it, returned by
+/// `ChatListEngine.update`.
+///
+/// ```dart
+/// final change = engine.update('42', (chat) => chat.copyWith(unread: 0));
+/// try {
+///   await api.markRead('42');
+///   change.commit();
+/// } catch (_) {
+///   change.rollback();
+/// }
+/// ```
+final class ChatMutation<C> {
+  ChatMutation._(this._engine, this.id, this._patch);
+
+  final ChatListEngine<C> _engine;
+
+  /// Id of the changed chat.
+  final String id;
+
+  final C Function(C chat) _patch;
+  bool _pending = true;
+
+  /// Whether the change still waits for [commit] or [rollback]. While it
+  /// does, it is applied again on top of every copy the server sends.
+  bool get isPending => _pending;
+
+  /// The server accepted the change: it stays, until the server sends the
+  /// chat again.
+  void commit() => _engine._settle(this, keep: true);
+
+  /// The change failed: the chat shows what the server last sent, with the
+  /// other pending changes still applied.
+  void rollback() => _engine._settle(this, keep: false);
+}
+
 /// Owns the chats of an app: loads them page by page, keeps them sorted
 /// and hands out one [ChatFolderView] per list. One per app, passed in,
 /// never global.
@@ -22,11 +96,16 @@ import 'chat_position.dart';
 /// final main = engine.view(ChatListId.main);
 /// ```
 final class ChatListEngine<C> {
-  /// Creates an engine. [onError] receives every failed page request.
+  /// Creates an engine.
+  ///
+  /// [merge] combines the stored and the incoming copy of a chat (default:
+  /// the incoming one wins). [onError] receives failed requests, errors of
+  /// update streams and updates that could not be applied.
   ChatListEngine({
     required this.source,
     required this.adapter,
     this.config = const ChatListConfig(),
+    this.merge,
     this.onError,
   });
 
@@ -39,16 +118,37 @@ final class ChatListEngine<C> {
   /// Tunable numbers.
   final ChatListConfig config;
 
-  /// Receives the errors of failed page requests.
+  /// Combines the stored and the incoming copy of a chat.
+  final ChatMerge<C>? merge;
+
+  /// Receives failed requests, errors of update streams and updates that
+  /// could not be applied.
   final void Function(Object error, StackTrace stackTrace)? onError;
 
+  /// Every known chat as it is shown: what the server sent, with the
+  /// pending local changes applied.
   final Map<String, C> _chats = {};
+
+  /// What the server sent, for the chats that have pending local changes.
+  final Map<String, C> _server = {};
+  final Map<String, List<ChatMutation<C>>> _mutations = {};
+
   final Map<ChatListId, _BaseList<C>> _lists = {};
+  final Map<String, Set<StreamController<C?>>> _watchers = {};
+  final Set<ChatUpdateSource> _sources = {};
   final Set<_Wait> _waits = {};
+  ChatUpdateSource? _sourceUpdates;
 
   /// Ids of the chats that changed since the views were last brought up
   /// to date.
   final Set<String> _touched = {};
+  bool _flushScheduled = false;
+  Timer? _window;
+
+  /// Unknown chats an update asked for: waiting to be requested, and
+  /// requested.
+  final Set<String> _unknown = {};
+  final Set<String> _wanted = {};
   bool _disposed = false;
 
   /// Whether [dispose] was called.
@@ -61,6 +161,36 @@ final class ChatListEngine<C> {
   /// ```
   C? chat(String id) => _chats[id];
 
+  /// The chat with [id] now and after every change. A new listener gets
+  /// the current chat first (null when it is not known); then one event
+  /// per change that the adapter's `equals` does not call equal, and null
+  /// when the chat is removed. Each call returns a stream for one
+  /// listener.
+  ///
+  /// ```dart
+  /// engine.watch(chat.id).listen((chat) => setState(() => _chat = chat));
+  /// ```
+  Stream<C?> watch(String id) {
+    late final StreamController<C?> controller;
+    controller = StreamController<C?>(
+      onListen: () {
+        if (_disposed) {
+          unawaited(controller.close());
+          return;
+        }
+        controller.add(_chats[id]);
+        (_watchers[id] ??= {}).add(controller);
+      },
+      onCancel: () {
+        final watchers = _watchers[id];
+        if (watchers == null) return;
+        watchers.remove(controller);
+        if (watchers.isEmpty) _watchers.remove(id);
+      },
+    );
+    return controller.stream;
+  }
+
   /// The view of [list]. The same object for the same list.
   ///
   /// ```dart
@@ -71,41 +201,244 @@ final class ChatListEngine<C> {
   _BaseList<C> _base(ChatListId list) =>
       _lists[list] ??= _BaseList<C>(this, list);
 
-  /// Loads the first page of the main list. A failed request is retried
-  /// after a growing wait until it loads, so the future completes when the
-  /// page has arrived (or the engine is disposed) and never fails. Don't
-  /// hold the first frame for it.
+  /// Starts listening to the source's updates and loads the first page of
+  /// the main list. A failed request is retried after a growing wait until
+  /// it loads, so the future completes when the page has arrived (or the
+  /// engine is disposed) and never fails. Don't hold the first frame for
+  /// it.
   ///
   /// ```dart
   /// engine.start(); // in initState
   /// ```
-  Future<void> start() => _base(ChatListId.main)._start();
+  Future<void> start() {
+    if (_disposed) return Future<void>.value();
+    if (_sourceUpdates == null) {
+      try {
+        _sourceUpdates = addSource(source.updates, name: 'source');
+      } catch (error, stackTrace) {
+        onError?.call(error, stackTrace);
+      }
+    }
+    return _base(ChatListId.main)._start();
+  }
 
-  /// Applies a change the app has itself: a chat it just changed, or an
-  /// update from a channel the source does not cover.
+  /// Listens to one more stream of updates: a WebSocket next to a REST
+  /// source, push messages, a second connection. Every stream feeds the
+  /// same chats, one update at a time. An error of one stream is reported
+  /// to [onError] and stops neither that stream nor the others; the engine
+  /// does not reconnect a stream that ended.
   ///
   /// ```dart
-  /// engine.apply(ChatPatched<Chat>('42', (chat) => chat.copyWith(unread: 0)));
+  /// engine.addSource(socket.stream.map(decode).map(toUpdate), name: 'ws');
+  /// ```
+  ChatUpdateSource addSource(
+    Stream<ChatListUpdate<C>> updates, {
+    String? name,
+  }) {
+    final handle = ChatUpdateSource._(name);
+    if (_disposed) return handle;
+    handle._subscription = updates.listen(
+      (update) {
+        // One bad update must not stop the ones behind it.
+        try {
+          apply(update);
+        } catch (error, stackTrace) {
+          onError?.call(error, stackTrace);
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) =>
+          onError?.call(error, stackTrace),
+      onDone: () {
+        handle._subscription = null;
+        _sources.remove(handle);
+      },
+    );
+    _sources.add(handle);
+    return handle;
+  }
+
+  /// Applies an update the app has itself, at once: what a server said
+  /// over a channel the engine does not listen to. For a change the user
+  /// just made and the server has not confirmed, use [update].
+  ///
+  /// ```dart
+  /// engine.apply(ChatsUpserted([chat]));
   /// ```
   void apply(ChatListUpdate<C> update) {
     if (_disposed) return;
     switch (update) {
       case ChatsUpserted<C>(:final chats):
         for (final chat in chats) {
-          final id = adapter.idOf(chat);
-          _chats[id] = chat;
-          _touched.add(id);
+          _live(adapter.idOf(chat));
+          _incoming(chat);
         }
       case ChatPatched<C>(:final id, :final patch):
-        final chat = _chats[id];
-        if (chat == null) return;
-        _chats[id] = patch(chat);
-        _touched.add(id);
+        final current = _server[id] ?? _chats[id];
+        if (current == null) {
+          _fetchUnknown(id);
+        } else {
+          _live(id);
+          _store(id, patch(current));
+        }
       case ChatsRemoved<C>(:final ids):
         for (final id in ids) {
-          if (_chats.remove(id) != null) _touched.add(id);
+          _live(id);
+          if (_chats.containsKey(id)) _store(id, null);
         }
     }
+    _scheduleFlush();
+  }
+
+  /// Changes one chat right away, before the server confirmed it. [patch]
+  /// gets the chat and returns the changed copy; it must not depend on
+  /// anything else, because it is applied again on top of every copy the
+  /// server sends while the change is pending. Throws a [StateError] when
+  /// the chat is not known.
+  ///
+  /// ```dart
+  /// final change = engine.update(id, (chat) => chat.copyWith(muted: true));
+  /// api.mute(id).then((_) => change.commit(), onError: (_) => change.rollback());
+  /// ```
+  ChatMutation<C> update(String id, C Function(C chat) patch) {
+    final mutation = ChatMutation<C>._(this, id, patch);
+    if (_disposed) return mutation.._pending = false;
+    final shown = _chats[id];
+    if (shown == null) throw StateError('No chat with the id "$id"');
+    final server = _server[id] ?? shown;
+    (_mutations[id] ??= []).add(mutation);
+    _store(id, server);
+    _flush();
+    return mutation;
+  }
+
+  void _settle(ChatMutation<C> mutation, {required bool keep}) {
+    if (!mutation._pending) return;
+    mutation._pending = false;
+    final pending = _mutations[mutation.id];
+    if (_disposed || pending == null) return;
+    var server = _server[mutation.id] as C;
+    if (keep) server = mutation._patch(server);
+    pending.remove(mutation);
+    if (pending.isEmpty) {
+      _mutations.remove(mutation.id);
+      _server.remove(mutation.id);
+    }
+    _store(mutation.id, server);
+    _flush();
+  }
+
+  /// A copy of a chat arrived from the server. False when it was dropped
+  /// because the stored copy is newer.
+  bool _incoming(C chat) {
+    final id = adapter.idOf(chat);
+    final current = _server[id] ?? _chats[id];
+    if (current == null) {
+      _store(id, chat);
+      return true;
+    }
+    final known = adapter.revisionOf(current);
+    final revision = adapter.revisionOf(chat);
+    if (known != null && revision != null && revision < known) return false;
+    final merge = this.merge;
+    _store(id, merge == null ? chat : merge(current, chat));
+    return true;
+  }
+
+  /// Whether [chat], from a request that was sent before an update changed
+  /// the same chat, is still the newer copy. Only revisions can tell.
+  bool _outruns(C chat) {
+    final id = adapter.idOf(chat);
+    final current = _server[id] ?? _chats[id];
+    if (current == null) return false; // removed meanwhile
+    final known = adapter.revisionOf(current);
+    final revision = adapter.revisionOf(chat);
+    return known != null && revision != null && revision >= known;
+  }
+
+  /// Sets what the server says about [id] (null: the chat is gone) and
+  /// works out what is shown.
+  void _store(String id, C? server) {
+    final before = _chats[id];
+    C? shown;
+    if (server == null) {
+      _server.remove(id);
+      for (final mutation in _mutations.remove(id) ?? const <Never>[]) {
+        mutation._pending = false;
+      }
+      _chats.remove(id);
+    } else {
+      final pending = _mutations[id];
+      shown = server;
+      if (pending != null) {
+        _server[id] = server;
+        for (final mutation in pending) {
+          shown = mutation._patch(shown as C);
+        }
+      }
+      _chats[id] = shown as C;
+    }
+    _touched.add(id);
+    final watchers = _watchers[id];
+    if (watchers == null) return;
+    final same = before == null || shown == null
+        ? before == null && shown == null
+        : adapter.equals(before, shown);
+    if (same) return;
+    for (final watcher in watchers.toList()) {
+      watcher.add(shown);
+    }
+  }
+
+  /// An update changed [id]: a page or a chat request that is on its way
+  /// was sent before that and must not overwrite it.
+  void _live(String id) {
+    _unknown.remove(id);
+    _wanted.remove(id);
+    for (final list in _lists.values) {
+      list._during?.add(id);
+    }
+  }
+
+  /// A patch arrived for a chat the engine does not know: ask the source
+  /// for it. Everything asked in one turn goes into one request.
+  void _fetchUnknown(String id) {
+    if (_wanted.contains(id) || !_unknown.add(id)) return;
+    if (_unknown.length > 1) return;
+    scheduleMicrotask(() async {
+      final ids = _unknown.toList();
+      _unknown.clear();
+      if (_disposed || ids.isEmpty) return;
+      _wanted.addAll(ids);
+      try {
+        // The answer is the chat as it is now, with the patch in it.
+        final found = await Future<List<C>?>.sync(() => source.fetchChats(ids));
+        if (_disposed || found == null) return;
+        for (final chat in found) {
+          if (_wanted.contains(adapter.idOf(chat))) _incoming(chat);
+        }
+        _scheduleFlush();
+      } catch (error, stackTrace) {
+        if (!_disposed) onError?.call(error, stackTrace);
+      } finally {
+        _wanted.removeAll(ids);
+      }
+    });
+  }
+
+  /// Brings the views up to date soon: at the end of this turn, or when
+  /// the open batch window ends.
+  void _scheduleFlush() {
+    if (_touched.isEmpty || _flushScheduled || _window != null) return;
+    _flushScheduled = true;
+    scheduleMicrotask(() {
+      _flushScheduled = false;
+      _flush();
+    });
+  }
+
+  /// Brings the views up to date now.
+  void _flush() {
+    if (_disposed || _touched.isEmpty) return;
     _commit();
   }
 
@@ -120,6 +453,13 @@ final class ChatListEngine<C> {
       }
     }
     _touched.clear();
+    final window = config.batchWindow;
+    if (window > Duration.zero && _window == null) {
+      _window = Timer(window, () {
+        _window = null;
+        _flush();
+      });
+    }
   }
 
   /// Completes after [duration], or at once when the engine is disposed.
@@ -133,16 +473,32 @@ final class ChatListEngine<C> {
     return wait.done.future;
   }
 
-  /// Stops every load and retry. Results that arrive later are dropped and
-  /// nothing is reported any more.
+  /// Stops every load, retry and subscription. Results that arrive later
+  /// are dropped and nothing is reported any more.
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _window?.cancel();
     for (final wait in _waits) {
       wait.timer.cancel();
       wait.done.complete();
     }
     _waits.clear();
+    for (final source in _sources.toList()) {
+      unawaited(source.cancel());
+    }
+    _sources.clear();
+    for (final watchers in _watchers.values.toList()) {
+      for (final watcher in watchers.toList()) {
+        unawaited(watcher.close());
+      }
+    }
+    _watchers.clear();
+    for (final mutations in _mutations.values) {
+      for (final mutation in mutations) {
+        mutation._pending = false;
+      }
+    }
     for (final list in _lists.values) {
       unawaited(list._states.close());
       unawaited(list._changes.close());
@@ -212,6 +568,10 @@ final class _BaseList<C> implements ChatFolderView<C> {
   ChatPosition? _frontier;
 
   Future<bool>? _flight;
+
+  /// While a page is on its way: the chats that updates changed since the
+  /// request was sent. The page is older than those updates.
+  Set<String>? _during;
   Future<void>? _starting;
   Future<void>? _loadingAll;
 
@@ -225,7 +585,10 @@ final class _BaseList<C> implements ChatFolderView<C> {
   Stream<ChatListLoadState> get loadStates => _states.stream;
 
   @override
-  List<C> get chats => _chats;
+  List<C> get chats {
+    _engine._flush(); // what is read is never behind
+    return _chats;
+  }
 
   @override
   Stream<ChatListChange<C>> get changes => _changes.stream;
@@ -456,6 +819,7 @@ final class _BaseList<C> implements ChatFolderView<C> {
     );
     _loading = true;
     _error = null;
+    _during = {};
     _publish();
     try {
       // A source that throws before it returns a future fails the same way.
@@ -463,7 +827,7 @@ final class _BaseList<C> implements ChatFolderView<C> {
         () => _engine.source.fetchPage(request),
       );
       if (_engine._disposed) return false;
-      _apply(page);
+      _apply(page, _during!);
       return true;
     } catch (error, stackTrace) {
       if (_engine._disposed) return false;
@@ -472,41 +836,51 @@ final class _BaseList<C> implements ChatFolderView<C> {
       return false;
     } finally {
       _flight = null;
+      _during = null;
       _loading = false;
       if (!_engine._disposed) _publish();
     }
   }
 
-  void _apply(ChatsPage<C> page) {
-    final adapter = _engine.adapter;
-    final chats = _engine._chats;
-    final touched = _engine._touched;
+  void _apply(ChatsPage<C> page, Set<String> during) {
+    final engine = _engine;
+    final adapter = engine.adapter;
     final ids = <String>{};
     var frontier = _frontier;
     for (final chat in page.chats) {
       final chatId = adapter.idOf(chat);
       ids.add(chatId);
-      chats[chatId] = chat;
-      touched.add(chatId);
-      if (adapter.listOf(chat) != id || !adapter.isListed(chat)) continue;
-      final position = adapter.positionOf(chat);
-      if (position.isPinned) continue;
-      if (frontier == null || frontier.isAbove(position)) frontier = position;
+      // The page says how far the server got, also with a copy that an
+      // update has replaced since.
+      if (adapter.listOf(chat) == id && adapter.isListed(chat)) {
+        final position = adapter.positionOf(chat);
+        if (!position.isPinned &&
+            (frontier == null || frontier.isAbove(position))) {
+          frontier = position;
+        }
+      }
+      if (during.contains(chatId) && !engine._outruns(chat)) continue;
+      engine._incoming(chat);
     }
     final first = !_started;
     if (first) {
       // The first page replaces what was known of this list.
-      chats.removeWhere((chatId, chat) {
-        if (adapter.listOf(chat) != id || ids.contains(chatId)) return false;
-        touched.add(chatId);
-        return true;
-      });
+      final gone = [
+        for (final entry in engine._chats.entries)
+          if (adapter.listOf(entry.value) == id &&
+              !ids.contains(entry.key) &&
+              !during.contains(entry.key))
+            entry.key,
+      ];
+      for (final chatId in gone) {
+        engine._store(chatId, null);
+      }
     }
     _frontier = frontier;
     _cursor = page.nextCursor;
     _started = true;
     _complete = page.nextCursor == null || page.chats.isEmpty;
     totalCount = page.totalCount ?? totalCount;
-    _engine._commit(paged: this, reset: first);
+    engine._commit(paged: this, reset: first);
   }
 }
