@@ -350,6 +350,31 @@ The schema is plain SQL in `SteadyCacheDatabase`, so the package works with ever
 
 **D123. A jump to the bottom places the window from its bottom unless the last row is laid out.** A window opened around a message keeps the rows after it in a lazily built list, and the end of that list is an estimate until its last row is built. Tall rows near the start (an image) put the estimate thousands of pixels past the real end. A scroll aimed there showed blank space and then fell back to the last message. Found in the first real app. The window is now shown again bottom-first, where the end is exact, and the scroll rises to it, as it already did when the newest messages were not in the window. A row added since the last frame (a message being sent) is not laid out yet either; the row it follows answers for it, or every send would replay that scroll from a screen above (0.1.7 did, fixed in 0.1.8).
 
+## Chat list (the inbox)
+
+The list of chats is built from a study of Telegram's chat list ("the chat list draft" below). That draft was written by an AI session and is not in this repository. It is a starting point, not a contract: each rule is checked before it is built, and every deviation is recorded here.
+
+**D124. The chat list is a separate library: `package:steady_chat_list_core/chat_list.dart`.**
+The message list is used in production apps. If the existing library exported the new names, an app with its own `ChatFolder` or `ChatListState` class (the first production app has both) would stop compiling with an ambiguous import. So `steady_chat_list_core.dart` exports nothing new, no message list file imports a chat list file, and a test (`test/chat_list/isolation_test.dart`) fails if either changes. The code is in `lib/src/chat_list/`. No package was added: the repository stays at three.
+
+**D125. The app keeps its own chat class; a `ChatListAdapter` reads it.**
+The draft maps every chat into a package class (`ChatEntry`) with a free-form `extra` field for the title and the avatar. The message list does the opposite, and one package should not have two styles. With an adapter there is no mapping layer and the app's fields stay typed. A change is a new chat object (`ChatsUpserted`) or a function that makes one (`ChatPatched`), so the draft's eight field events (read state, draft, mute, last message…) are not needed.
+
+**D126. One sort value, `orderOf`, instead of three dates.**
+The draft computes the order as the newest of the creation, draft and last message dates. Which dates count is the app's rule (a backend may have a server sequence number instead), so the adapter returns one integer, bigger first. The dartdoc gives Telegram's rule as the advice.
+
+**D127. A pin is a field of the chat: `pinRankOf`.**
+The draft keeps an ordered list of pinned ids per list, loaded by a second request and changed by two more events. A rank on the chat needs none of that: a pinned chat arrives in a page like any other, a pin change is an upsert, and a pin on a chat that left the list cannot linger. A backend with a separate pinned list writes the index into the chat when it maps it.
+
+**D128. Ties are settled by the chat id, compared as text.**
+As in the draft and TDLib. Two chats with the same order value then have the same place on every run and device. Two chats with the same pin rank fall back to the order value and the id, so a wrong rank from a backend can't make the order unstable.
+
+**D129. `ChatsPage.totalCount` does not end the list.**
+The draft stops paging when the number of loaded chats equals the total. Chats also arrive through updates, and a page can lose rows that belong to the other list, so the two numbers can meet while older pages are still on the server. In Telegram's web client the rule is narrower (one page that holds the whole list). The list ends when a page has no `nextCursor`; the total is for the app to show.
+
+**D130. The cursor is an `Object?` the source chooses.**
+A token, an offset or the last chat of the page: the list hands it back untouched. The message list uses a `String?` token next to key anchors; a chat list has no key that both sides agree on, so the cursor is the only way to name the next page.
+
 ## Known limits
 
 **L1. Stale pages are the controller's job.** The store accepts whatever it is given. Two cases can make a late page wrong and are excluded in the property test: a late "this is the newest" answer, and a page fetched before an orphan was evicted. Generations and single flight (§15, milestone 2) drop such pages before they reach the store.
