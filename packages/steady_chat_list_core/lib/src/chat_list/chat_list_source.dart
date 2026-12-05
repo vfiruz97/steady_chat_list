@@ -62,7 +62,7 @@ final class ChatsPage<C> {
 }
 
 /// The app's backend, seen by the chat list. Works over REST, WebSocket,
-/// GraphQL, Firebase, Supabase, MTProto, Matrix…
+/// GraphQL, Firebase, Supabase, Matrix…
 ///
 /// ```dart
 /// class MyChats implements ChatListSource<Chat> {

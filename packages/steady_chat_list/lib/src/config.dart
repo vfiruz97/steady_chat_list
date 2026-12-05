@@ -2,8 +2,8 @@ import 'package:flutter/foundation.dart';
 
 import 'jump.dart';
 
-/// Tunable numbers of a message list. The defaults follow what Telegram's
-/// apps do, which is a good starting point for most chats.
+/// Tunable numbers of a message list. The defaults follow what large
+/// messengers do, which is a good starting point for most chats.
 ///
 /// ```dart
 /// const MessageListConfig(pageSize: 30, windowSize: 60);
@@ -86,7 +86,7 @@ class MessageListConfig {
   ///
   /// True by default: the reader comes back to the message they were
   /// reading. With false such a position is dropped and the list opens at
-  /// the first unread message or at the bottom, as Telegram does.
+  /// the first unread message or at the bottom.
   final bool restoreIslandsAfterRestart;
 
   /// How long `loadSnapshot` may take before it is ignored.

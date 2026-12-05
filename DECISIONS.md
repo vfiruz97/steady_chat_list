@@ -239,7 +239,7 @@ The specification passes a ready message, but the key of a pending message depen
 **D76. A message keeps the widget id it was first shown with.**
 `controller.stableIdOf(key)` maps a confirmed message back to the client id it was sent with, for as long as it is in the window. The row keeps its element and `State` through the ack (test 9). Out-of-order acks reorder rows by server key without recreating them.
 
-**D77. A confirmed message sorts by its server key, pending ones stay right after the message that was newest when they were sent.** So when a later send is confirmed first it moves below the ones still pending, as in Telegram.
+**D77. A confirmed message sorts by its server key, pending ones stay right after the message that was newest when they were sent.** So when a later send is confirmed first it moves below the ones still pending, as messengers do.
 
 **D78. Deleted rows stay as "ghosts" until their animation ends.**
 The store deletes at once (so counters, paging and the unread divider are right immediately). The controller keeps the deleted message in the window for `removeDuration` (`MessageWindow.removing`), the row plays the remove transition and ignores touches, then the row is removed in one step, or its height closes during a second `removeDuration` with `collapseRemovedRows`. All deletes of one frame form one batch: they finish together with one correction. The anchor is never a row that is being removed.
@@ -312,7 +312,7 @@ The schema is plain SQL in `SteadyCacheDatabase`, so the package works with ever
 
 ## Example, benchmarks, debug tools (§16, §17, §19)
 
-**D105. A saved position deep in the history is restored after a restart by default** (`restoreIslandsAfterRestart: true`). §10.1 drops it (as Telegram does), and then a browser reload in a chat with unread messages opens at the first unread message instead of where the reader was. The owner's requirement is that a reload shows where the user was, so the default follows that; `false` gives the behavior of the specification. Found by reloading the example in a browser.
+**D105. A saved position deep in the history is restored after a restart by default** (`restoreIslandsAfterRestart: true`). §10.1 drops it, and then a browser reload in a chat with unread messages opens at the first unread message instead of where the reader was. The owner's requirement is that a reload shows where the user was, so the default follows that; `false` gives the behavior of the specification. Found by reloading the example in a browser.
 
 **D106. Eviction splits a segment instead of keeping everything between two protected ranges.** Before, the messages between two windows on one list, or between the saved position and the window, were never dropped, so one long scroll without a pause kept everything it passed (found by the memory benchmark: 100,029 messages after scrolling 100,000). Now the messages farthest from any protected range go first and each kept run becomes its own segment, the same rule the cache uses (D97). The controller trims after every window change, with one page of slack.
 
@@ -352,7 +352,7 @@ The schema is plain SQL in `SteadyCacheDatabase`, so the package works with ever
 
 ## Chat list (the inbox)
 
-The list of chats is built from a study of Telegram's chat list ("the chat list draft" below). That draft was written by an AI session and is not in this repository. It is a starting point, not a contract: each rule is checked before it is built, and every deviation is recorded here.
+The list of chats is built from a study of the chat list of a large messenger ("the chat list draft" below). That draft was written by an AI session and is not in this repository. It is a starting point, not a contract: each rule is checked before it is built, and every deviation is recorded here.
 
 **D124. The chat list is a separate library: `package:steady_chat_list_core/chat_list.dart`.**
 The message list is used in production apps. If the existing library exported the new names, an app with its own `ChatFolder` or `ChatListState` class (the first production app has both) would stop compiling with an ambiguous import. So `steady_chat_list_core.dart` exports nothing new, no message list file imports a chat list file, and a test (`test/chat_list/isolation_test.dart`) fails if either changes. The code is in `lib/src/chat_list/`. No package was added: the repository stays at three.
@@ -361,16 +361,16 @@ The message list is used in production apps. If the existing library exported th
 The draft maps every chat into a package class (`ChatEntry`) with a free-form `extra` field for the title and the avatar. The message list does the opposite, and one package should not have two styles. With an adapter there is no mapping layer and the app's fields stay typed. A change is a new chat object (`ChatsUpserted`) or a function that makes one (`ChatPatched`), so the draft's eight field events (read state, draft, mute, last message…) are not needed.
 
 **D126. One sort value, `orderOf`, instead of three dates.**
-The draft computes the order as the newest of the creation, draft and last message dates. Which dates count is the app's rule (a backend may have a server sequence number instead), so the adapter returns one integer, bigger first. The dartdoc gives Telegram's rule as the advice.
+The draft computes the order as the newest of the creation, draft and last message dates. Which dates count is the app's rule (a backend may have a server sequence number instead), so the adapter returns one integer, bigger first. The dartdoc gives the draft's rule as the advice.
 
 **D127. A pin is a field of the chat: `pinRankOf`.**
 The draft keeps an ordered list of pinned ids per list, loaded by a second request and changed by two more events. A rank on the chat needs none of that: a pinned chat arrives in a page like any other, a pin change is an upsert, and a pin on a chat that left the list cannot linger. A backend with a separate pinned list writes the index into the chat when it maps it.
 
 **D128. Ties are settled by the chat id, compared as text.**
-As in the draft and TDLib. Two chats with the same order value then have the same place on every run and device. Two chats with the same pin rank fall back to the order value and the id, so a wrong rank from a backend can't make the order unstable.
+As in the draft. Two chats with the same order value then have the same place on every run and device. Two chats with the same pin rank fall back to the order value and the id, so a wrong rank from a backend can't make the order unstable.
 
 **D129. `ChatsPage.totalCount` does not end the list.**
-The draft stops paging when the number of loaded chats equals the total. Chats also arrive through updates, and a page can lose rows that belong to the other list, so the two numbers can meet while older pages are still on the server. In Telegram's web client the rule is narrower (one page that holds the whole list). The list ends when a page has no `nextCursor`; the total is for the app to show.
+The draft stops paging when the number of loaded chats equals the total. Chats also arrive through updates, and a page can lose rows that belong to the other list, so the two numbers can meet while older pages are still on the server. In the web client the draft studied the rule is narrower (one page that holds the whole list). The list ends when a page has no `nextCursor`; the total is for the app to show.
 
 **D130. The cursor is an `Object?` the source chooses.**
 A token, an offset or the last chat of the page: the list hands it back untouched. The message list uses a `String?` token next to key anchors; a chat list has no key that both sides agree on, so the cursor is the only way to name the next page.
@@ -388,7 +388,7 @@ The draft completes the future with the error. A list widget calls `loadMore()` 
 `start()` and `loadAll()` complete when their pages have arrived. The wait starts over after a page that loaded. The message list's `RetryPolicy` gives up after four tries and shows an error edge; an inbox that gives up while the app is offline would stay empty after the connection returns, so it is not reused. A `loadMore()` from the app during a wait loads at once.
 
 **D135. 50 chats per page by default.**
-Telegram loads 100 because it loads everything eagerly. This list loads on demand, and 50 rows are several screens.
+The draft loads 100 because the app it studied loads everything eagerly. This list loads on demand, and 50 rows are several screens.
 
 **D136. A list is paged when it is first asked for.**
 `start()` loads the main list. The archive, or any other id the adapter returns from `listOf`, loads its first page on the first `loadMore()` of its view, so an app without an archive never requests one.
@@ -454,7 +454,7 @@ The draft resets the retry wait "when the connection returns". The engine has no
 As in the draft, with a limit: a chat the first page does not have is remembered, so a busy chat far down the list does not start a request with every message. A reload forgets them.
 
 **D157. A folder is a function `contains(chat)`, not a set of rules.**
-The draft gives a folder Telegram's fields (included, excluded, exclude archived, exclude read, exclude muted unless mentioned, kinds, contacts) and a fixed order to evaluate them. Those are one app's rules over one app's chat fields. `ChatListFolder(contains:)` lets the app write its rule in one line over its own class, and "Unread" is a folder like any other. Only the chats that changed are tested again. The folder's id must not be a list of the server, and a folder can't draw from a folder.
+The draft gives a folder a fixed set of fields (included, excluded, exclude archived, exclude read, exclude muted unless mentioned, kinds, contacts) and a fixed order to evaluate them. Those are one app's rules over one app's chat fields. `ChatListFolder(contains:)` lets the app write its rule in one line over its own class, and "Unread" is a folder like any other. Only the chats that changed are tested again. The folder's id must not be a list of the server, and a folder can't draw from a folder.
 
 **D158. A folder shows its chats as far down as every list it draws from is loaded.**
 The draft only says a folder is not complete until its base lists are. A folder over the main list and the archive, shown down to where the main list is loaded while the archive is not, would get archive chats inserted in the middle later. So the rule of D131 is applied with the highest frontier among its lists: a list that is not loaded at all holds every unpinned row back. `loadMore()` of the folder loads lists that have not started, then the next page of the list that holds rows back.

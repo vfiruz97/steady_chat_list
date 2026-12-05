@@ -6,7 +6,7 @@ import 'models.dart';
 import 'paging.dart';
 
 /// The app's backend, seen by the list. Works over REST, WebSocket, GraphQL,
-/// Firebase, Supabase, MTProto, XMPP, Matrix…
+/// Firebase, Supabase, XMPP, Matrix…
 ///
 /// ```dart
 /// class MyBackendSource implements MessageSource<ChatMessage> {
