@@ -468,6 +468,9 @@ The draft counts "chats" and "notifications" with mentions added. Here `unread` 
 **D161. No timer for a mute that ends.**
 The draft has the engine apply the end of a timed mute by a local timer. The engine holds the app's objects and can't change a field in them, and `isMuted` is the app's function. The app sends a `ChatPatched` when its own timer fires.
 
+**D162. `locate` never fails, and a page that failed ends it as `ChatTooDeep`.**
+The draft does not say what a failed page does to a search. `loadMore()` does not throw (D133), so the search would ask for the same page `maxPages` times in a row. It stops and reports how many pages it loaded; the view's `loadState.error` says why. A failed request for the chat itself is treated like a source that can't load single chats: the pages decide. The search ends with `ChatNotFound` when the engine is disposed or the folder removed, also while a request is still out.
+
 ## Known limits
 
 **L1. Stale pages are the controller's job.** The store accepts whatever it is given. Two cases can make a late page wrong and are excluded in the property test: a late "this is the newest" answer, and a page fetched before an orphan was evicted. Generations and single flight (§15, milestone 2) drop such pages before they reach the store.

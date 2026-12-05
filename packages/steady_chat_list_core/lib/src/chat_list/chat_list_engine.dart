@@ -9,6 +9,7 @@ import 'chat_list_id.dart';
 import 'chat_list_source.dart';
 import 'chat_list_store.dart';
 import 'chat_list_update.dart';
+import 'chat_location.dart';
 import 'chat_position.dart';
 
 /// Combines the chat the engine has with the copy that just arrived, for
@@ -567,6 +568,29 @@ final class ChatListEngine<C> {
     });
   }
 
+  /// Asks the source for one chat. True when the engine knows it
+  /// afterwards, false when the server does not have it, null when the
+  /// source can't tell.
+  Future<bool?> _fetchOne(String id) async {
+    _unknown.remove(id);
+    _wanted.add(id);
+    try {
+      final found = await Future<List<C>?>.sync(() => source.fetchChats([id]));
+      if (_disposed) return false;
+      if (found == null) return null;
+      for (final chat in found) {
+        if (_wanted.contains(adapter.idOf(chat))) _incoming(chat);
+      }
+      _flush();
+      return _chats.containsKey(id);
+    } catch (error, stackTrace) {
+      if (!_disposed) onError?.call(error, stackTrace);
+      return null;
+    } finally {
+      _wanted.remove(id);
+    }
+  }
+
   /// Brings the views up to date soon: at the end of this turn, or when
   /// the open batch window ends.
   void _scheduleFlush() {
@@ -841,6 +865,56 @@ abstract base class _View<C> implements ChatFolderView<C> {
   @override
   Stream<ChatListUnread> get unreadChanges => _unreads.stream;
 
+  /// Completes when the view ends: the engine is disposed or the folder
+  /// removed.
+  final Completer<void> _ended = Completer<void>();
+  final Map<String, Future<ChatLocation>> _locating = {};
+
+  @override
+  int? indexOf(String id) {
+    _engine._flush();
+    final row = _shown[id];
+    return row == null ? null : _lowerBound(_rows, row.position);
+  }
+
+  @override
+  Future<ChatLocation> locate(String id, {int maxPages = 10}) =>
+      _locating[id] ??= _locate(id, maxPages).whenComplete(() {
+        _locating.remove(id);
+      });
+
+  Future<ChatLocation> _locate(String id, int maxPages) async {
+    final engine = _engine;
+    final adapter = engine.adapter;
+    var pages = 0;
+    var asked = false;
+    while (!_ended.isCompleted) {
+      final index = indexOf(id);
+      if (index != null) return ChatFound(index);
+      final chat = engine._chats[id];
+      if (chat == null && !asked) {
+        asked = true;
+        final known = await Future.any<bool?>([
+          engine._fetchOne(id),
+          _ended.future.then((_) => false),
+        ]);
+        if (known == false) return const ChatNotFound();
+        // Known now, or the source can't tell: then the pages will.
+        continue;
+      }
+      if (chat != null) {
+        if (!adapter.isListed(chat)) return const ChatNotFound();
+        if (!_member(chat)) return ChatInOtherList(adapter.listOf(chat));
+      }
+      if (_state.isComplete) return const ChatNotFound();
+      if (pages >= maxPages) return ChatTooDeep(pages);
+      await Future.any([loadMore(), _ended.future]);
+      if (_state.error != null) return ChatTooDeep(pages);
+      pages++;
+    }
+    return const ChatNotFound();
+  }
+
   /// Whether [chat] belongs to this list, shown or not.
   bool _member(C chat);
 
@@ -884,6 +958,7 @@ abstract base class _View<C> implements ChatFolderView<C> {
   }
 
   void _close() {
+    if (!_ended.isCompleted) _ended.complete();
     unawaited(_states.close());
     unawaited(_changes.close());
     unawaited(_unreads.close());

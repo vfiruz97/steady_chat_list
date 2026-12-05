@@ -2,6 +2,7 @@ import 'package:meta/meta.dart';
 
 import 'chat_list_change.dart';
 import 'chat_list_folder.dart';
+import 'chat_location.dart';
 import 'chat_list_id.dart';
 
 /// How far one list of chats is loaded.
@@ -114,4 +115,23 @@ abstract interface class ChatFolderView<C> {
   /// Loads every remaining page. A failed page is retried after a growing
   /// wait until it loads.
   Future<void> loadAll();
+
+  /// The row of the chat with [id] in [chats], or null when it is not
+  /// shown. Quick, and never loads anything.
+  ///
+  /// ```dart
+  /// final index = view.indexOf(chat.id);
+  /// ```
+  int? indexOf(String id);
+
+  /// Finds the row of the chat with [id], loading what it takes: the chat
+  /// itself when the engine does not know it, then pages until its row is
+  /// there, at most [maxPages] of them. Calls for the same chat share one
+  /// search. The future never fails.
+  ///
+  /// ```dart
+  /// final location = await view.locate(message.chatId);
+  /// if (location is ChatFound) controller.scrollToChat(message.chatId);
+  /// ```
+  Future<ChatLocation> locate(String id, {int maxPages = 10});
 }

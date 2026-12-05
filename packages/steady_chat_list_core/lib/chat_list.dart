@@ -24,4 +24,5 @@ export 'src/chat_list/chat_list_id.dart';
 export 'src/chat_list/chat_list_source.dart';
 export 'src/chat_list/chat_list_store.dart';
 export 'src/chat_list/chat_list_update.dart';
+export 'src/chat_list/chat_location.dart';
 export 'src/chat_list/chat_position.dart';
