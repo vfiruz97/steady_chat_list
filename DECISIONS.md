@@ -489,6 +489,12 @@ The draft's companion controller is given a fixed row extent. Here the controlle
 **D168. `SteadyInbox.list` and `.stream` are a source whose one page is the whole list.**
 Every new list is a `refresh()`, and D154 turns the difference into steps, so rows animate without a second code path. They can't answer `fetchChats`, which D156 covers.
 
+**D169. More steps in one frame than rows fit on the screen are shown without animation.**
+The benchmark of step 11 found it: 500 updates in one change gave a frame of 58 ms, and 1,600 single updates that arrived while no frame was drawn (the window was covered) gave one of 320 ms. A row that comes in grows from no height, so in the first frame all of them fit in the viewport and all are built, however many rows the screen holds. The widget counts the rows moved, added and removed since the last frame; from the moment they are more than fit in the viewport (its height by the average height of the built rows) the steps are applied with no duration, as for a page (D165). No number is set: the limit is what the eye could follow anyway. Updates of a row in place don't count.
+
+**D170. The steps of a change with several movers are counted, not walked.**
+The first version took each mover out of a copy of the rows and looked for its place by walking them: right, and 0.1 ms a mover at 10,000 chats. Now the place of a mover is the sum of three counts before it (rows that stay, movers still waiting, movers already put behind a staying row), kept in Fenwick trees. The steps are the same; a random test with batches of up to 250 chats checks that they lead to the rows shown and that no chat moves twice.
+
 ## Known limits
 
 **L1. Stale pages are the controller's job.** The store accepts whatever it is given. Two cases can make a late page wrong and are excluded in the property test: a late "this is the newest" answer, and a page fetched before an orphan was evicted. Generations and single flight (§15, milestone 2) drop such pages before they reach the store.
@@ -500,3 +506,5 @@ Every new list is a `refresh()`, and D154 turns the difference into steps, so ro
 **L4. A window smaller than the viewport plus one page can't page smoothly.** With tiny items or a huge viewport, raise `windowSize` (see D36).
 
 **L5. Many rows inserted at once exactly at the center boundary are laid out one per layout cycle.** `RenderSliverList` adds one leading child per cycle when it sits at scroll offset 0. A batch of more than ten late messages landing exactly between the two lists can take more than one frame to settle.
+
+**L6. In the chat list, a jump to a row thousands of rows away is one long frame.** `scrollToChat` to a chat 2,000 rows down took one frame of 204 ms on macOS (profile build): about 0.1 ms for every row on the way. Rows have any height (D167), so the list has no way to know where a far row is without passing the rows before it. Some hundred rows are not noticeable. Not fixed yet; a fixed or prototype row extent as an option would remove it.

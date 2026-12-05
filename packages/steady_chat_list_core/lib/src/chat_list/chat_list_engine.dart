@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'chat_folder_view.dart';
 import 'chat_list_adapter.dart';
@@ -808,6 +809,29 @@ final class _Wait {
   late final Timer timer;
 }
 
+/// Counts kept by place, with the sum of all places before one in
+/// logarithmic time (a Fenwick tree).
+final class _Counts {
+  _Counts(int length) : _tree = Int32List(length + 1);
+
+  final Int32List _tree;
+
+  void add(int index, int amount) {
+    for (var i = index + 1; i < _tree.length; i += i & -i) {
+      _tree[i] += amount;
+    }
+  }
+
+  /// The sum of the places before [index].
+  int below(int index) {
+    var sum = 0;
+    for (var i = index; i > 0; i -= i & -i) {
+      sum += _tree[i];
+    }
+    return sum;
+  }
+}
+
 /// What a request for the top of a list is for.
 enum _Load {
   /// The next page.
@@ -1075,34 +1099,22 @@ abstract base class _View<C> implements ChatFolderView<C> {
         if (pair.$1.position != pair.$2.position) pair,
     ]..sort((a, b) => a.$2.position.compareTo(b.$2.position));
     if (movers.isNotEmpty) {
-      final rows = List<_Row<C>>.of(previous);
-      for (final (index, _) in removals) {
-        rows.removeAt(index);
-      }
-      final pending = {for (final (_, row) in movers) row.id};
-      var first = true;
-      for (final (old, row) in movers) {
-        // Until the first move the rows are still in their old order.
-        final from = first
-            ? _lowerBound(rows, old.position)
-            : rows.indexWhere((other) => other.id == row.id);
-        first = false;
-        rows.removeAt(from);
-        pending.remove(row.id);
-        int to;
-        if (pending.isEmpty) {
-          to = _lowerBound(rows, row.position);
-        } else {
-          to = 0;
-          for (var i = 0; i < rows.length; i++) {
-            final other = rows[i];
-            if (pending.contains(other.id)) continue;
-            if (!other.position.isAbove(row.position)) break;
-            to = i + 1;
-          }
+      var rows = previous;
+      if (removals.isNotEmpty) {
+        rows = List<_Row<C>>.of(previous);
+        for (final (index, _) in removals) {
+          rows.removeAt(index);
         }
-        rows.insert(to, row);
+      }
+      if (movers.length == 1) {
+        final (old, row) = movers.single;
+        final from = _lowerBound(rows, old.position);
+        // Counted with the row still at its old place.
+        var to = _lowerBound(rows, row.position);
+        if (to > from) to--;
         if (to != from) ops.add(ChatRowMoved<C>(from, to, row.chat));
+      } else {
+        _moveSteps(rows, movers, ops);
       }
     }
 
@@ -1127,6 +1139,67 @@ abstract base class _View<C> implements ChatFolderView<C> {
     ]..sort((a, b) => a.index.compareTo(b.index));
     ops.addAll(updates);
     return ops;
+  }
+
+  /// The moves of several chats in one change, without walking the rows
+  /// for each of them.
+  ///
+  /// The movers come sorted by their new place. While they are worked
+  /// off, the rows are: the rows that stay, in their order; the movers
+  /// not done yet, still where they were; and after each staying row the
+  /// movers that were put behind it (those that belong above every
+  /// staying row are at the front). Counting the three kinds before a
+  /// place gives its index.
+  void _moveSteps(
+    List<_Row<C>> rows,
+    List<(_Row<C>, _Row<C>)> movers,
+    List<ChatRowOp<C>> ops,
+  ) {
+    final length = rows.length;
+    final at = [
+      for (final (old, _) in movers) _lowerBound(rows, old.position),
+    ];
+    final moving = Uint8List(length);
+    final waiting = _Counts(length);
+    for (final index in at) {
+      moving[index] = 1;
+      waiting.add(index, 1);
+    }
+    final staying = <_Row<C>>[];
+    final stayingAt = <int>[];
+    final stayingBefore = Int32List(length);
+    for (var i = 0; i < length; i++) {
+      stayingBefore[i] = staying.length;
+      if (moving[i] == 0) {
+        staying.add(rows[i]);
+        stayingAt.add(i);
+      }
+    }
+    // The movers put behind each staying row, by the old index of that
+    // row, and those put at the front.
+    final placed = _Counts(length);
+    var front = 0;
+    for (var m = 0; m < movers.length; m++) {
+      final row = movers[m].$2;
+      final old = at[m];
+      final from =
+          front + stayingBefore[old] + waiting.below(old) + placed.below(old);
+      waiting.add(old, -1);
+      final above = _lowerBound(staying, row.position);
+      final int to;
+      if (above == 0) {
+        to = front++;
+      } else {
+        final behind = stayingAt[above - 1];
+        to = front +
+            stayingBefore[behind] +
+            waiting.below(behind) +
+            placed.below(behind + 1) +
+            1;
+        placed.add(behind, 1);
+      }
+      if (to != from) ops.add(ChatRowMoved<C>(from, to, row.chat));
+    }
   }
 }
 

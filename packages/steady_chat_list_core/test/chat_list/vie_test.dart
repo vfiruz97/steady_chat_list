@@ -353,6 +353,58 @@ void main() {
     await create(const []);
   });
 
+  test('large batches: many chats move, leave and come in one change',
+      () async {
+    for (var seed = 0; seed < 12; seed++) {
+      final random = Random(seed);
+      Chat make(int i) => Chat(
+            'c$i',
+            random.nextInt(4000),
+            pin: random.nextInt(40) == 0 ? random.nextInt(5) : null,
+            left: random.nextInt(12) == 0,
+            rev: random.nextInt(3),
+          );
+      final server = FakeChats([for (var i = 0; i < 300; i++) make(i)]);
+      final engine = engineFor(server, pageSize: 400);
+      final view = engine.view(ChatListId.main);
+      final recorder = Recorder(view);
+      await engine.start();
+      await pump();
+      for (var step = 0; step < 25; step++) {
+        // From two chats to most of the list in one batch.
+        final size = step.isEven ? 2 + random.nextInt(6) : random.nextInt(250);
+        final changed = [
+          for (var i = 0; i < size; i++) make(random.nextInt(330)),
+        ];
+        changed.forEach(server.put);
+        engine.apply(ChatsUpserted<Chat>(changed));
+        final before = recorder.changes.length;
+        await pump();
+        expect(recorder.changes.length - before, lessThanOrEqualTo(1));
+        expect(recorder.mistakes, isEmpty, reason: 'seed $seed step $step');
+        expect(
+          ids(recorder.mirror),
+          ids(view.chats),
+          reason: 'seed $seed step $step',
+        );
+        if (recorder.changes.length == before) continue;
+        final moved = [
+          for (final op in recorder.changes.last.ops)
+            if (op is ChatRowMoved<Chat>) op.chat.id,
+        ];
+        expect(moved.toSet(), hasLength(moved.length),
+            reason: 'a chat moved twice, seed $seed step $step');
+        for (final op in recorder.changes.last.ops) {
+          if (op is ChatRowMoved<Chat>) expect(op.from, isNot(op.to));
+        }
+      }
+      await recorder.cancel();
+      engine.dispose();
+    }
+    // The shared fixture is not used by this test.
+    await create(const []);
+  });
+
   test('a change says when its rows come from a page that loaded', () async {
     final server = FakeChats(chatsNamed(8));
     final engine = engineFor(server);

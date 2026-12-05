@@ -159,3 +159,48 @@ In Chrome (IndexedDB storage, the example app) reading a cached chat of a few hu
 
 - A mid-range Android phone (the budgets of §14.1 name one; the phone measured is a flagship) and a physical iPhone.
 - There is no CI yet; the command above is what a CI job would run, and it fails when a budget is exceeded by more than 10%.
+
+## Chat list (the inbox), 10,000 chats — 2026-12-05
+
+Targets are from the chat list investigation: one update under 1 ms and a rebuild of a view after a page of 100 under 5 ms, with 10,000 chats loaded.
+
+### Engine — macOS arm64, Dart 3.13.4 (JIT)
+
+`cd packages/steady_chat_list_core && dart run benchmark/chat_list_benchmark.dart`
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| One update that moves a chat to the top, with the change and its steps | ≤ 1 ms | 0.18 ms |
+| One update that changes a row in place | ≤ 1 ms | 0.20 ms |
+| One update and the unread count of the list | ≤ 1 ms | 0.21 ms |
+| The same move with three folders that look at the chat | ≤ 1 ms | 0.34 ms |
+| 500 updates in one change | – | 20 ms (0.04 ms each) |
+| A page of 100 arriving when 9,900 are loaded | ≤ 5 ms | 1.7 ms |
+| Load 10,000 chats in 100 pages | – | 87 ms (0.87 ms a page) |
+| Add a folder over 10,000 loaded chats | – | 1.9 ms |
+| `indexOf` | O(1) | 0.2 µs |
+
+The 500 updates took 51 ms before the steps of a change with several movers were counted instead of walked (a Fenwick tree in `_moveSteps`).
+
+### Widget — macOS arm64 (Apple silicon), Flutter 3.47.5, profile build
+
+`integration_test/chat_list_performance_test.dart`: a 390 × 760 list of rows with an avatar, two lines of text, a time and an unread badge.
+
+| Scenario | Result | Budget |
+| --- | --- | --- |
+| 20 new messages a second for 6 s, 10,000 loaded | build p50 0.18 ms, p95 3.1 ms, max 4.7 ms | p95 ≤ 8 ms, none over 32 ms ✅ |
+| 200 new messages a second for 6 s, 10,000 loaded | build p50 1.8 ms, p95 2.1 ms, max 8.3 ms | p95 ≤ 8 ms, none over 32 ms ✅ |
+| 500 updates in one frame, ten times | build max 3.2 ms | none over 32 ms ✅ |
+| Back from the background: 1,000 updates without a frame, five times | build max 6.0 ms | none over 32 ms ✅ |
+| Scroll down through 5,000 chats, pages of 50 with 150 ms latency (up to 7,200 px/s) | build p50 0.5 ms, p95 2.4 ms, max 5.6 ms; no blank frame | p95 ≤ 8 ms, none over 32 ms ✅ |
+| Find a chat 2,000 rows down and scroll to it (21 pages, no latency) | on screen after 260 ms; one frame of 204 ms | none ⚠️ |
+
+- The two rows about many updates in one frame took 58 ms and 320 ms before D169: every row that came in grew from no height, so hundreds were built in the first frame.
+- The scroll reached the end of what was loaded in 1,267 of 4,399 frames and waited there for the page: at this speed the list is read faster than a server with 150 ms answers. No frame was blank.
+- The jump to a row far away costs about 0.1 ms for every row on the way, in one frame. It is not noticeable for some hundred rows; for thousands it is a visible pause (see the known limits in `DECISIONS.md`).
+
+### Not measured for the chat list
+
+- Android and iOS devices, and Chrome: only the Dart VM and macOS so far. The example was run by hand in Chrome 158 (web release build).
+- Memory per chat.
+

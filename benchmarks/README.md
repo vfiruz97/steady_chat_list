@@ -14,11 +14,17 @@ flutter drive --profile -d <device> \
 flutter build web --release -t integration_test/performance_test.dart
 (cd build/web && python3 -m http.server 8766)
 
+# the chat list (the inbox): storms, bursts, paging, find a chat
+flutter drive --profile -d <device> \
+  --driver=test_driver/integration_test.dart \
+  --target=integration_test/chat_list_performance_test.dart
+
 # the anchor stress test on a device, emulator or browser
 flutter test integration_test/anchor_stress_test.dart -d <device>
 
 # headless micro-benchmarks
 (cd ../packages/steady_chat_list_core && dart run benchmark/store_benchmark.dart)
+(cd ../packages/steady_chat_list_core && dart run benchmark/chat_list_benchmark.dart)
 (cd ../packages/steady_chat_list && flutter test benchmark/controller_benchmark_test.dart)
 (cd ../packages/steady_chat_list_drift && dart run benchmark/drift_benchmark.dart)
 ```

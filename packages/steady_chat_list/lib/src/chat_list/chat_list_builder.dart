@@ -174,6 +174,9 @@ class _ChatListBuilderState<C> extends State<ChatListBuilder<C>>
   /// Chats whose row at this place came from another place.
   final Set<String> _moved = {};
 
+  /// Rows moved, added and removed since the last frame.
+  int _stepsThisFrame = 0;
+
   /// A key for the row of every chat that was built: the row keeps its
   /// state when a transition is put around it or taken away, and the
   /// list finds the row to scroll to it.
@@ -261,8 +264,12 @@ class _ChatListBuilderState<C> extends State<ChatListBuilder<C>>
     }
     final adapter = widget.engine.adapter;
     final rows = List<C>.of(_rows);
-    // Rows of a page that loaded were there all along: no animation.
-    final duration = change.fromPage ? Duration.zero : widget.animationDuration;
+    // Rows of a page that loaded were there all along: no animation. Nor
+    // for more steps in one frame than rows fit on the screen: rows that
+    // grow from nothing would all be built in that frame.
+    final duration = change.fromPage || _isMoreThanFits(change)
+        ? Duration.zero
+        : widget.animationDuration;
     for (final op in change.ops) {
       switch (op) {
         case ChatRowRemoved<C>(:final index, :final chat):
@@ -289,6 +296,30 @@ class _ChatListBuilderState<C> extends State<ChatListBuilder<C>>
     // the sliver only measures again when it is laid out.
     _listKey.currentContext?.findRenderObject()?.markNeedsLayout();
     _scheduleCheck();
+  }
+
+  /// Whether [change] brings the rows moved, added and removed since the
+  /// last frame to more than fit in the viewport, going by the average
+  /// height of the built rows.
+  bool _isMoreThanFits(ChatListChange<C> change) {
+    if (_stepsThisFrame == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _stepsThisFrame = 0);
+    }
+    for (final op in change.ops) {
+      if (op is! ChatRowUpdated<C>) _stepsThisFrame++;
+    }
+    if (_stepsThisFrame < 2 || !_controller.hasClients) return false;
+    var height = 0.0;
+    var count = 0;
+    for (final key in _rowKeys.values) {
+      final render = key.currentContext?.findRenderObject();
+      if (render is! RenderBox || !render.attached || !render.hasSize) continue;
+      height += render.size.height;
+      count++;
+    }
+    if (height == 0) return false;
+    final viewport = _controller.position.viewportDimension;
+    return _stepsThisFrame > viewport * count / height;
   }
 
   void _removeRow(

@@ -311,6 +311,111 @@ void main() {
       expect(h.onScreen.length, greaterThan(5));
     });
 
+    testWidgets(
+        'more changes at once than rows fit on screen are shown at once',
+        (tester) async {
+      // With the transition of the package (rows grow from no height)
+      // and with one of the app.
+      for (final custom in [false, true]) {
+        final h = InboxHarness(tester, count: 200, pageSize: 200)
+          ..customTransition = custom;
+        await h.open();
+        final fits = h.onScreen.length;
+        // Sixty chats far below get a message in the same moment.
+        h.engine.apply(
+          ChatsUpserted([
+            for (var i = 1; i <= 60; i++) Chat('c$i', 5000 + i * 10),
+          ]),
+        );
+        h.transitions.clear();
+        // In every frame from the first: the new top rows have their full
+        // height, and no more rows are built than before.
+        for (var frame = 0; frame < 6; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(h.onScreen.take(3), ['c60', 'c59', 'c58'], reason: '$frame');
+          var top = 0.0;
+          for (final id in h.onScreen.take(5)) {
+            expect(h.topOf(id), top, reason: 'frame $frame, $id');
+            expect(h.heightOfRow(id), heightOf(h.server.chats[id]!));
+            top += h.heightOfRow(id);
+          }
+          expect(
+            find.byType(Tile, skipOffstage: false).evaluate().length,
+            lessThanOrEqualTo(fits * 3),
+            reason: 'frame $frame built rows that cannot be seen',
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(h.transitions, isEmpty);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        h.dispose();
+      }
+    });
+
+    testWidgets('changes that pile up between two frames are shown at once too',
+        (tester) async {
+      // The app was in the background: no frames, and updates kept coming.
+      final h = InboxHarness(tester, count: 200, pageSize: 200);
+      addTearDown(h.dispose);
+      await h.open();
+      final fits = h.onScreen.length;
+      final before = h.view.chats.first.id;
+      var changes = 0;
+      final counted = h.view.changes.listen((_) => changes++);
+      // Sixty turns of the event loop, each with one message, no frame.
+      await tester.runAsync(() async {
+        for (var i = 1; i <= 60; i++) {
+          h.engine.apply(ChatsUpserted([Chat('c$i', 5000 + i * 10)]));
+          await Future<void>.delayed(Duration.zero);
+        }
+      });
+      // Not awaited: what follows must stay on the clock of the test.
+      unawaited(counted.cancel());
+      expect(changes, 60, reason: 'the engine gathered them into one change');
+      for (var frame = 0; frame < 6; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(h.onScreen.first, 'c60', reason: 'frame $frame');
+        expect(h.topOf('c60'), 0);
+        expect(
+          find.byType(Tile, skipOffstage: false).evaluate().length,
+          lessThanOrEqualTo(fits * 3),
+          reason: 'frame $frame built rows that cannot be seen',
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(h.onScreen.take(2), ['c60', 'c59']);
+      expect(h.onScreen, isNot(contains(before)));
+
+      // The next frame starts counting anew: one message animates.
+      h.customTransition = true;
+      await h.pump();
+      h.engine.apply(const ChatsUpserted([Chat('c150', 9000)]));
+      await h.frames();
+      expect(h.transitions, isNotEmpty);
+      await tester.pumpAndSettle();
+      expect(h.onScreen.first, 'c150');
+    });
+
+    testWidgets('as many changes at once as fit on screen animate',
+        (tester) async {
+      final h = InboxHarness(tester, count: 200, pageSize: 200)
+        ..customTransition = true;
+      addTearDown(h.dispose);
+      await h.open();
+      final fits = h.onScreen.length;
+      // As many changes as fit on the screen still animate.
+      h.engine.apply(
+        ChatsUpserted([
+          for (var i = 100; i < 100 + fits ~/ 2; i++) Chat('c$i', 9000 + i),
+        ]),
+      );
+      await h.frames();
+      expect(h.transitions, isNotEmpty);
+      await tester.pumpAndSettle();
+      expect(h.onScreen.first, 'c${99 + fits ~/ 2}');
+    });
+
     testWidgets('a first page that replaces the rows does not animate',
         (tester) async {
       final h = InboxHarness(tester)..customTransition = true;
