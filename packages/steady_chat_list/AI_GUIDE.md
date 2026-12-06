@@ -334,7 +334,7 @@ I4. Do not sort the chats and do not put pinned chats first yourself. The adapte
 
 I5. Layout rules are the same as for the message list: give the widget a bounded height (`Expanded` in a `Column`), never put it inside another scrollable. For content above the rows that scrolls with them use `headerSlivers:`.
 
-I6. Create streams, sources and engines outside `build()`. Dispose an engine you created (`engine.dispose()`); `SteadyInbox` disposes its own.
+I6. Create streams, sources and engines outside `build()`. Dispose an engine you created (`engine.dispose()`); `SteadyInbox` disposes its own. An engine holds the chats of one sign-in. When the user signs out, or signs in again (also as the same user), dispose it and create a new one, then give the new one to `ChatListBuilder`: the widget takes a new `engine:` without losing its place in the tree. Do not try to empty an engine, and do not keep one across a sign-out: an answer still on its way belongs to the session before.
 
 I7. A `ChatListSource` has three members:
 
@@ -362,12 +362,13 @@ class MyChats implements ChatListSource<Chat> {
 - `nextCursor` is what your server needs for the next page. Return null only when there are no more chats.
 - Without live updates return `const Stream.empty()`. Without a "chats by id" request return null from `fetchChats`.
 - `ChatListSource<Chat>.simple(fetchPage: ...)` makes a source from functions.
+- A source that reports its own errors (a dialog, a toast) reads `request.reason` (`page`, `refresh`, `reload`) and `request.retry` (failed requests in a row before this one): keep a background `refresh` quiet, and report only when `retry == 0`. Do not keep flags on the source for this.
 
 I8. Updates are `ChatsUpserted([chat])` (new or changed, the whole chat), `ChatPatched(id, (c) => c.copyWith(...))` (part of a chat), `ChatsRemoved([id])` and `ChatsOutOfSync()` (events were missed: load again). Send them through the source's stream, or call `engine.apply(update)`.
 
 I9. Change a chat by sending a new object. Never mutate a chat in place. Give the chat class `==`, or `equals:` on the adapter.
 
-I10. With an engine, call `engine.start()` once. The widget loads the next pages itself; do not call `loadMore()` from a scroll listener.
+I10. With an engine, call `engine.start()` once. The widget loads the next pages itself; do not call `loadMore()` from a scroll listener. It also loads the first page of an engine nobody started, so do not build `ChatListBuilder` before a request may be sent (before the user is known, for example): show a placeholder of your own until then.
 
 I11. An action of the user (mute, pin, archive, mark read): `final change = engine.update(id, (c) => c.copyWith(muted: true));` then `change.commit()` when the server agreed, `change.rollback()` when it failed. Do not wait for the server before showing it.
 

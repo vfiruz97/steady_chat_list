@@ -495,6 +495,9 @@ The benchmark of step 11 found it: 500 updates in one change gave a frame of 58 
 **D170. The steps of a change with several movers are counted, not walked.**
 The first version took each mover out of a copy of the rows and looked for its place by walking them: right, and 0.1 ms a mover at 10,000 chats. Now the place of a mover is the sum of three counts before it (rows that stay, movers still waiting, movers already put behind a staying row), kept in Fenwick trees. The steps are the same; a random test with batches of up to 250 chats checks that they lead to the rows shown and that no chat moves twice.
 
+**D171. A page request says why it is made and how many requests failed before it.**
+`ChatsPageRequest.reason` is `page`, `refresh` or `reload`, and `retry` counts the requests of that list that failed in a row. Found in the first real app that used the chat list: its transport shows an error dialog for a failed request unless told not to, so it has to know that a request is a refresh in the background, or the third retry of a first page that already reported its error. Without the two fields the app set flags on its source around every call of the engine. Both have defaults, so a source that ignores them is unchanged. `retry` counts failures of any kind of request, because that is what "the user has already seen this error" means; it goes back to 0 with the first page that arrives.
+
 ## Known limits
 
 **L1. Stale pages are the controller's job.** The store accepts whatever it is given. Two cases can make a late page wrong and are excluded in the property test: a late "this is the newest" answer, and a page fetched before an orphan was evicted. Generations and single flight (§15, milestone 2) drop such pages before they reach the store.

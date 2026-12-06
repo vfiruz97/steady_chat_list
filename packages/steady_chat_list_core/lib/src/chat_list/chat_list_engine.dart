@@ -1223,6 +1223,9 @@ final class _BaseList<C> extends _View<C> {
 
   Future<bool>? _flight;
   _Load _flightKind = _Load.page;
+
+  /// Requests that failed in a row, for [ChatsPageRequest.retry].
+  int _failures = 0;
   Future<void>? _reloading;
 
   /// While a page is on its way: the chats that updates changed since the
@@ -1348,6 +1351,12 @@ final class _BaseList<C> extends _View<C> {
       list: id,
       limit: _engine.config.pageSize,
       cursor: kind == _Load.page ? _cursor : null,
+      reason: switch (kind) {
+        _Load.page => ChatsPageReason.page,
+        _Load.refresh => ChatsPageReason.refresh,
+        _Load.reload => ChatsPageReason.reload,
+      },
+      retry: _failures,
     );
     // A refresh is quiet: the rows are there and stay.
     if (kind != _Load.refresh) {
@@ -1362,10 +1371,12 @@ final class _BaseList<C> extends _View<C> {
         () => _engine.source.fetchPage(request),
       );
       if (_engine._disposed) return false;
+      _failures = 0;
       _apply(page, _during!, kind);
       return true;
     } catch (error, stackTrace) {
       if (_engine._disposed) return false;
+      _failures++;
       if (kind != _Load.refresh) _error = error;
       _engine.onError?.call(error, stackTrace);
       return false;

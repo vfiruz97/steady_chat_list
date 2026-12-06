@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:steady_chat_list_core/chat_list.dart';
 import 'package:test/test.dart';
 
@@ -170,6 +171,89 @@ void main() {
     expect(late.isActive, isFalse);
     expect(socket.hasListener, isFalse);
     await socket.close();
+  });
+
+  group('why a page is asked for', () {
+    List<Chat> seven() => [for (var i = 1; i <= 7; i++) Chat('c$i', i * 10)];
+
+    test('the first page and the next ones are pages', () async {
+      final server = FakeChats(seven());
+      final engine = engineFor(server);
+      await engine.start();
+      await engine.view(ChatListId.main).loadMore();
+
+      expect(
+        [for (final request in server.requests) request.reason],
+        [ChatsPageReason.page, ChatsPageReason.page],
+      );
+      expect(server.requests.first.cursor, isNull);
+      expect(server.requests.last.cursor, isNotNull);
+      expect([for (final request in server.requests) request.retry], [0, 0]);
+      engine.dispose();
+    });
+
+    test('a refresh and a reload say so', () async {
+      final server = FakeChats(seven());
+      final engine = engineFor(server);
+      await engine.start();
+
+      await engine.refresh();
+      expect(server.requests.last.reason, ChatsPageReason.refresh);
+      expect(server.requests.last.cursor, isNull);
+
+      await engine.reload();
+      expect(server.requests.last.reason, ChatsPageReason.reload);
+      expect(server.requests.last.cursor, isNull);
+      engine.dispose();
+    });
+
+    test('a retry counts the failures before it, and a success ends it', () {
+      fakeAsync((async) {
+        final server = FakeChats(seven())..failNext = 2;
+        final engine = engineFor(server);
+        unawaited(engine.start());
+        async.elapse(const Duration(seconds: 10));
+
+        expect(
+            [for (final request in server.requests) request.retry], [0, 1, 2]);
+        expect(engine.view(ChatListId.main).chats, hasLength(3));
+
+        unawaited(engine.view(ChatListId.main).loadMore());
+        async.flushMicrotasks();
+        expect(server.requests.last.retry, 0);
+        engine.dispose();
+      });
+    });
+
+    test('a failed refresh is counted for the request after it', () async {
+      final server = FakeChats(seven());
+      final engine = engineFor(server, errors: []);
+      await engine.start();
+
+      server.failNext = 1;
+      expect(await engine.refresh(), isFalse);
+      expect(await engine.refresh(), isTrue);
+
+      expect(server.requests.last.retry, 1);
+      await engine.refresh();
+      expect(server.requests.last.retry, 0);
+      engine.dispose();
+    });
+
+    test('a request made by hand is a page that is not a retry', () {
+      const request = ChatsPageRequest(list: ChatListId.main, limit: 10);
+      expect(request.reason, ChatsPageReason.page);
+      expect(request.retry, 0);
+      expect(
+        const ChatsPageRequest(
+          list: ChatListId.main,
+          limit: 10,
+          reason: ChatsPageReason.refresh,
+          retry: 2,
+        ).toString(),
+        'ChatsPageRequest(main, limit: 10, cursor: null, refresh, retry: 2)',
+      );
+    });
   });
 }
 

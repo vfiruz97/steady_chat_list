@@ -255,7 +255,7 @@ SteadyInbox<Chat>.source(
 )
 ```
 
-The cursor is whatever your server uses; the list only hands it back. A chat that an update moves below the loaded pages leaves the list and comes back with its page, so the list never shows a chat in a place the server has not confirmed.
+The cursor is whatever your server uses; the list only hands it back. `request.reason` says whether the page is a next page, a `refresh` or a `reload`, and `request.retry` how many requests failed just before it, for a source that shows its own errors. A chat that an update moves below the loaded pages leaves the list and comes back with its page, so the list never shows a chat in a place the server has not confirmed.
 
 ### The engine: folders, counts, optimistic actions
 
@@ -284,6 +284,7 @@ ChatListBuilder<Chat>(
 - **Open instantly:** give `store:` a `ChatListStore` (three methods over your own storage). The top of the list is saved and shown at the next launch before the server answers, also offline.
 - **One chat anywhere in the app:** `engine.watch(id)` is a stream of that chat.
 - **Any number of sources:** `engine.addSource(stream)` for a second socket or push messages, and `engine.apply(update)` for a single change.
+- **Signing out and in:** an engine holds the chats of one sign-in. Dispose it and create a new one when the user signs out or signs in again, also as the same user, and pass the new one to `ChatListBuilder`.
 
 ### Animation
 

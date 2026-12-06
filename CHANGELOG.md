@@ -12,6 +12,7 @@ import 'package:steady_chat_list/chat_list.dart';
 
 - `SteadyInbox.list`, `.stream` and `.source`: one widget for the list of conversations. Rows come in, leave and change places with an animation you can replace (`transitionBuilder`) or turn off, and keep their state when they move.
 - `ChatListEngine`: paging with the cursor of your server, live updates (`ChatsUpserted`, `ChatPatched`, `ChatsRemoved`, `ChatsOutOfSync`), pinned chats, the archive as a second list, folders (`addFolder`) with unread counts, optimistic changes with `commit()` and `rollback()`, `refresh()`, `reload()`, `retryNow()`, `watch(id)`, any number of update sources, and a snapshot (`ChatListStore`) that shows the list at launch before the server answers.
+- A page request tells the source why it is made (`request.reason`: a next page, a `refresh`, a `reload`) and how many requests failed just before it (`request.retry`), so a source that shows its own errors can keep a background refresh and a retry quiet.
 - `ChatListBuilder` shows one list of an engine; `ChatListScrollController.scrollToChat(id)` loads pages until the chat is there and scrolls to it.
 - Every change of a list comes with the steps that lead to it (`ChatRowInserted`, `ChatRowRemoved`, `ChatRowMoved`, `ChatRowUpdated`), for your own animated list.
 - Your chat class stays yours: a `ChatListAdapter` reads it. No Material dependency.

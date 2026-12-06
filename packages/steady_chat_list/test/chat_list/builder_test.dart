@@ -471,6 +471,52 @@ void main() {
       expect(h.onScreen, ['c4', 'c2']);
     });
 
+    testWidgets('another engine shows the chats of that engine',
+        (tester) async {
+      // What an app does when the user signs out and in again: the old
+      // engine is disposed and the widget gets a new one.
+      ChatListEngine<Chat> engineOf(List<Chat> chats) => ChatListEngine<Chat>(
+            source: InboxServer(chats),
+            adapter: const ChatAdapter(),
+            config: const ChatListConfig(pageSize: 20),
+          );
+      final first = engineOf(chatsNamed(3));
+      final second = engineOf(const [Chat('n1', 10), Chat('n2', 20)]);
+      addTearDown(second.dispose);
+      final inits = <String>[];
+      Widget list(ChatListEngine<Chat> engine) => Directionality(
+            textDirection: TextDirection.ltr,
+            child: SizedBox(
+              width: 400,
+              height: 600,
+              child: ChatListBuilder<Chat>(
+                engine: engine,
+                itemBuilder: (context, chat) => Tile(chat, inits),
+              ),
+            ),
+          );
+      List<String> onScreen() => [
+            for (final tile in tester.widgetList<Tile>(find.byType(Tile)))
+              tile.chat.id,
+          ];
+
+      // Nobody started the engine: the widget loads its first page.
+      await tester.pumpWidget(list(first));
+      await tester.pumpAndSettle();
+      expect(onScreen(), ['c3', 'c2', 'c1']);
+
+      first.dispose();
+      await tester.pumpWidget(list(second));
+      await tester.pumpAndSettle();
+      expect(onScreen(), ['n2', 'n1']);
+      expect(tester.takeException(), isNull);
+
+      // The new engine is live: its updates reach the rows.
+      second.apply(const ChatsUpserted([Chat('n3', 30)]));
+      await tester.pumpAndSettle();
+      expect(onScreen(), ['n3', 'n2', 'n1']);
+    });
+
     testWidgets('two lists on one controller each page themselves',
         (tester) async {
       final shared = ScrollController();

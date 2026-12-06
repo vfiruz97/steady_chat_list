@@ -5,6 +5,26 @@ import 'package:meta/meta.dart';
 import 'chat_list_id.dart';
 import 'chat_list_update.dart';
 
+/// Why the engine asks for a page: read it from [ChatsPageRequest.reason]
+/// when the source treats the requests differently.
+///
+/// ```dart
+/// // An error of a refresh in the background is not shown to the user.
+/// final quiet = request.reason == ChatsPageReason.refresh;
+/// ```
+enum ChatsPageReason {
+  /// The next page the list needs: the first one, or the one after the
+  /// last loaded ([ChatsPageRequest.cursor] tells which).
+  page,
+
+  /// The first page again, to merge into what is loaded: `refresh()`.
+  refresh,
+
+  /// The first page again, in place of what is loaded: `reload()`, or an
+  /// update that said the list is out of sync.
+  reload,
+}
+
 /// One page request sent to a [ChatListSource].
 ///
 /// ```dart
@@ -18,6 +38,8 @@ final class ChatsPageRequest {
     required this.list,
     required this.limit,
     this.cursor,
+    this.reason = ChatsPageReason.page,
+    this.retry = 0,
   });
 
   /// The list to read: [ChatListId.main] or [ChatListId.archive].
@@ -30,9 +52,26 @@ final class ChatsPageRequest {
   /// null for the first page.
   final Object? cursor;
 
+  /// Why the page is asked for. A source that asks the same way every
+  /// time can ignore it.
+  final ChatsPageReason reason;
+
+  /// How many requests of this list failed in a row before this one: 0
+  /// unless the request follows a failure. A source that reports its own
+  /// errors can report only the first of them.
+  ///
+  /// ```dart
+  /// if (request.retry == 0) showError(error);
+  /// ```
+  final int retry;
+
   @override
-  String toString() =>
-      'ChatsPageRequest(${list.value}, limit: $limit, cursor: $cursor)';
+  String toString() {
+    final why = reason == ChatsPageReason.page ? '' : ', ${reason.name}';
+    final again = retry == 0 ? '' : ', retry: $retry';
+    return 'ChatsPageRequest(${list.value}, limit: $limit, cursor: $cursor'
+        '$why$again)';
+  }
 }
 
 /// One page of chats returned by a [ChatListSource].
