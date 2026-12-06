@@ -6,8 +6,10 @@ cd "$(dirname "$0")/packages"
 
 (cd steady_chat_list_core && dart pub publish --force)
 
-echo "Waiting for pub.dev to list steady_chat_list_core..."
-until curl -sf https://pub.dev/api/packages/steady_chat_list_core >/dev/null; do sleep 5; done
+# The package is already on pub.dev: wait for this version, not for the package.
+version=$(sed -n 's/^version: //p' steady_chat_list_core/pubspec.yaml)
+echo "Waiting for pub.dev to list steady_chat_list_core $version..."
+until curl -sf "https://pub.dev/api/packages/steady_chat_list_core/versions/$version" >/dev/null; do sleep 5; done
 
 (cd steady_chat_list && flutter pub publish --force)
 # steady_chat_list_drift is not published yet. To publish it later:

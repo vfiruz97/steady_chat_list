@@ -104,5 +104,5 @@
 - **Overlays on the list.** The package cannot be told that part of the viewport is covered by a header. Apps work around it with fixed insets. A `coveredTop` setting is the planned fix.
 - **Read state.** The package expects the server to send where reading stopped. An app that only has an unread count has to set and clear `ReadState` by hand, and stale state draws the divider in the wrong place.
 - **Estimated extents.** Until the last row of a window is laid out, the end of the content is an estimate. Do not aim a scroll at `maxScrollExtent` unless that row is built (D123).
-- **The chat list is new.** It has been run by its tests, its benchmarks and the example in Chrome, not in a real app and not on Android or iOS. It does not restore its scroll position, and a jump to a row thousands of rows away is one long frame (L6).
+- **The chat list is new.** It has been run by its tests, its benchmarks, the example in Chrome and one real app on web (five sections, the archive and a chat picker), not on Android or iOS. It does not restore its scroll position, and a jump to a row thousands of rows away is one long frame (L6).
 - **Platforms.** Most verification so far was on web. Say so when a change has not been run on Android or iOS.
